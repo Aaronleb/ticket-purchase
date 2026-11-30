@@ -93,6 +93,19 @@ jobs:
           pwsh -NoProfile -File packaging/verify_windows_package.ps1 -ZipPath dist/DamaiAndroid-windows-x64.zip *>&1 | Tee-Object -FilePath build/verify-run.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Publish unit test failure details
+        if: failure()
+        shell: pwsh
+        run: |
+          foreach ($log in @("build/unittest.log", "build/pytest.log")) {
+            if (Test-Path -LiteralPath $log) {
+              "### $log (tail)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              Get-Content -LiteralPath $log -Tail 150 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            }
+          }
+
       - name: Upload failure logs
         if: failure()
         uses: actions/upload-artifact@v4
