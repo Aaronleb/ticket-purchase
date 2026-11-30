@@ -34,6 +34,7 @@ on:
       - "tools/damai_ocr"
       - "requirements.txt"
       - "requirements-build.txt"
+      - "tests/**"
   workflow_dispatch:
 
 permissions:
