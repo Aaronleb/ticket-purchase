@@ -97,13 +97,16 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
+          $lines = @()
           foreach ($log in @("build/unittest.log", "build/pytest.log")) {
             if (Test-Path -LiteralPath $log) {
-              "### $log (tail)" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              Get-Content -LiteralPath $log -Tail 150 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
-              '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+              $lines += "== $log =="
+              $lines += Get-Content -LiteralPath $log -Tail 60
             }
+          }
+          if ($lines.Count -gt 0) {
+            $msg = ($lines -join " || ") -replace "%", "%25"
+            Write-Output "::error title=unit tests::$msg"
           }
 
       - name: Upload failure logs
