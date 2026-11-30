@@ -100,8 +100,16 @@ jobs:
           $lines = @()
           foreach ($log in @("build/unittest.log", "build/pytest.log")) {
             if (Test-Path -LiteralPath $log) {
+              $content = @(Get-Content -LiteralPath $log)
+              if ($content.Count -eq 0) { continue }
+              $fail = $content | Select-String -Pattern '^(FAIL|ERROR):' | Select-Object -First 1
               $lines += "== $log =="
-              $lines += Get-Content -LiteralPath $log -Tail 60
+              if ($fail) {
+                $start = [Math]::Max(0, $fail.LineNumber - 1)
+                $end = [Math]::Min($content.Count - 1, $start + 30)
+                $lines += $content[$start..$end]
+              }
+              $lines += ($content | Select-String -Pattern '^Ran |^FAILED ' | ForEach-Object { $_.Line })
             }
           }
           if ($lines.Count -gt 0) {
