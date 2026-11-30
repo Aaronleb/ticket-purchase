@@ -113,6 +113,13 @@ def parse_bounds(text):
     return tuple(int(value) for value in match.groups())
 
 
+def _coerce_stdout(result):
+    """兜底 None 输出：正则和字符串切分只接受 str。"""
+    if getattr(result, "stdout", None) is None:
+        result.stdout = ""
+    return result
+
+
 class DamaiBot:
     def __init__(self):
         self.config = Config.load_config()
@@ -158,7 +165,7 @@ class DamaiBot:
                 stdout = self._adb_session.run(
                     args, timeout=timeout, replay=replay
                 )
-                return SimpleNamespace(stdout=stdout, returncode=0)
+                return SimpleNamespace(stdout=stdout or "", returncode=0)
             except Exception as exc:
                 try:
                     self._adb_session.close()
@@ -178,14 +185,14 @@ class DamaiBot:
                     stdout = self._adb_session.run(
                         args, timeout=timeout, replay=replay
                     )
-                    return SimpleNamespace(stdout=stdout, returncode=0)
+                    return SimpleNamespace(stdout=stdout or "", returncode=0)
                 except Exception as retry_exc:
                     print(f"常驻 adb 会话重建失败（{retry_exc}），退回单次调用")
                     self._adb_session = False
-        return subprocess.run(
+        return _coerce_stdout(subprocess.run(
             ["adb", "-s", self.config.device_name, *args],
             capture_output=True, text=True, timeout=timeout,
-        )
+        ))
 
     def _adb_direct(self, *args, timeout=30):
         """独立 adb 进程，不碰常驻会话；给后台线程读确认页用。
@@ -193,17 +200,17 @@ class DamaiBot:
         后台读页面可能超过预算，主线程随后要点击。若共用常驻 shell，
         两个线程会交叉读写同一条 PTY；这里用独立进程彻底隔离。
         """
-        return subprocess.run(
+        return _coerce_stdout(subprocess.run(
             ["adb", "-s", self.config.device_name, *args],
             capture_output=True, text=True, timeout=timeout,
-        )
+        ))
 
     def _adb_size(self, refresh=False):
         """屏幕尺寸只读一次；关键路径上的坐标换算不再走 adb。"""
         cached = getattr(self, "_screen_size", None)
         if cached and not refresh:
             return cached
-        match = re.search(r"(\d+)x(\d+)", self._adb("shell", "wm", "size").stdout)
+        match = re.search(r"(\d+)x(\d+)", self._adb("shell", "wm", "size").stdout or "")
         if not match:
             # 读取失败不要缓存默认值，否则后面的坐标会全部按错误分辨率换算
             return (1080, 2412)
@@ -214,7 +221,7 @@ class DamaiBot:
         self._adb("shell", "input", "tap", str(int(x)), str(int(y)))
 
     def _foreground_activity(self):
-        output = self._adb("shell", "dumpsys", "activity", "activities").stdout
+        output = self._adb("shell", "dumpsys", "activity", "activities").stdout or ""
         match = re.search(r"topResumedActivity=.*?/([\w.$]+)", output)
         return match.group(1) if match else ""
 
@@ -557,6 +564,7 @@ class DamaiBot:
     @staticmethod
     def _extract_xml(output):
         """从 uiautomator 输出里截出完整 XML（/dev/tty 前后会有提示行）。"""
+        output = output or ""
         start = output.find("<?xml")
         end = output.find("</hierarchy>")
         if start < 0:
@@ -1240,7 +1248,7 @@ class DamaiBot:
         比 u2 截图稳定判定便宜一个量级（一次 dumpsys 约 40ms），
         而且“首帧已绘制”正好是能安全盲点坐标的时刻。
         """
-        output = self._adb("shell", "dumpsys", "activity", "activities").stdout
+        output = self._adb("shell", "dumpsys", "activity", "activities").stdout or ""
         match = re.search(r"topResumedActivity=.*?/([\w.$]+)", output)
         if not match or marker not in match.group(1):
             return False
@@ -1509,7 +1517,14 @@ class DamaiBot:
             print(f"定时抢购未执行：{exc}")
             return False
         except Exception as exc:
+            import traceback
+
             print(f"预约快路中止：{exc}；不会自动重试或重复提交")
+            # 只保留最后几帧，避免刷屏，但足以定位 None/类型错误来自哪一行
+            frames = traceback.format_exc().rstrip().splitlines()
+            print("异常位置：")
+            for line in frames[-12:]:
+                print(line)
             return False
         finally:
             self._close_flip_stream()

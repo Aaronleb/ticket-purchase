@@ -35,6 +35,25 @@ def tapped(bot):
     return [call.args for call in bot._adb_tap.call_args_list]
 
 
+def test_foreground_activity_tolerates_none_stdout():
+    """adb 输出意外为 None 时不能把 None 送进正则。"""
+    bot = DamaiBot.__new__(DamaiBot)
+    bot._adb = Mock(return_value=SimpleNamespace(stdout=None))
+
+    assert bot._foreground_activity() == ""
+
+
+def test_adb_size_tolerates_none_stdout():
+    bot = DamaiBot.__new__(DamaiBot)
+    bot._adb = Mock(return_value=SimpleNamespace(stdout=None))
+
+    assert bot._adb_size() == (1080, 2412)
+
+
+def test_extract_xml_tolerates_none_output():
+    assert DamaiBot._extract_xml(None) == ""
+
+
 def test_normal_path_clicks_confirm_and_submit_once():
     bot = make_bot()
     bot._wait_any_activity = Mock(return_value="DmOrderActivity")
