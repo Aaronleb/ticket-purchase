@@ -461,6 +461,84 @@ def test_run_fast_uses_submit_template_when_ready():
     bot._wait_submit_ready.assert_called_once_with(0)
 
 
+def test_stream_template_hit_skips_drawn_wait(mocker):
+    """有视频流时，按钮模板命中就点，不再先空等首帧事件。"""
+    bot = make_bot()
+    bot._flip_stream = object()
+    bot._adb_size = Mock(return_value=(1220, 2712))
+    bot.config.flip_template_dir = ""
+    bot._activity_watch = FakeWatcher()
+    bot._activity_drawn = Mock(return_value=False)
+    bot._wait_any_activity = Mock(return_value="DmOrderActivity")
+    bot._wait_activity_gone = Mock(return_value=True)
+    mocker.patch("flip_watch.watch_sku_confirm", return_value=True)
+
+    def submit_watch(*_args, **kwargs):
+        armed = kwargs.get("armed")
+        deadline = time.monotonic() + 0.5
+        while armed is not None and not armed.is_set():
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.002)
+        return True
+
+    mocker.patch("flip_watch.watch_submit_ready", side_effect=submit_watch)
+    started = time.perf_counter()
+
+    assert bot._run_fast() is True
+
+    assert time.perf_counter() - started < 0.8
+    bot._wait_drawn.assert_not_called()
+    bot._wait_sku_confirm_ready = getattr(bot, "_wait_sku_confirm_ready", None)
+    bot._mark.assert_any_call("票档页模板命中")
+    bot._mark.assert_any_call("确认页模板命中")
+    assert tapped(bot) == [(950, 2562), (941, 2563)]
+
+
+def test_stream_template_miss_still_taps_after_budget(mocker):
+    bot = make_bot()
+    bot.config.submit_settle_seconds = 0.02
+    bot._flip_stream = object()
+    bot._adb_size = Mock(return_value=(1220, 2712))
+    bot.config.flip_template_dir = ""
+    bot._activity_watch = FakeWatcher(
+        displayed={"NcovSkuActivity", "DmOrderActivity"}
+    )
+    bot._wait_any_activity = Mock(return_value="DmOrderActivity")
+    bot._wait_activity_gone = Mock(return_value=True)
+    mocker.patch("damai_appium.damai_app_v2.SKU_CONFIRM_WAIT", 0.02)
+    mocker.patch("flip_watch.watch_sku_confirm", return_value=False)
+    mocker.patch("flip_watch.watch_submit_ready", return_value=False)
+    started = time.perf_counter()
+
+    assert bot._run_fast() is True
+
+    assert time.perf_counter() - started < 0.5
+    bot._wait_drawn.assert_not_called()
+    bot._mark.assert_any_call("票档页兜底点击")
+    bot._mark.assert_any_call("确认页稳定")
+    assert tapped(bot) == [(950, 2562), (941, 2563)]
+
+
+def test_direct_order_page_matches_submit_while_waiting_for_frame(mocker):
+    """底栏直接进入确认页时，提交按钮模板和首帧等待同时进行。"""
+    bot = make_bot()
+    bot._tap_buy_bar_until_next_page = Mock(return_value="DmOrderActivity")
+    bot._flip_stream = object()
+    bot._adb_size = Mock(return_value=(1220, 2712))
+    bot.config.flip_template_dir = ""
+    bot.config.submit_settle_seconds = 0.05
+    bot._activity_watch = FakeWatcher(displayed={"DmOrderActivity"})
+    bot._wait_activity_gone = Mock(return_value=True)
+    mocker.patch("flip_watch.watch_submit_ready", return_value=True)
+
+    assert bot._run_fast() is True
+
+    bot._wait_drawn.assert_not_called()
+    bot._mark.assert_any_call("确认页模板命中")
+    assert tapped(bot) == [(941, 2563)]
+
+
 def test_run_fast_falls_back_to_settle_when_template_misses():
     bot = make_bot()
     bot._wait_any_activity = Mock(return_value="DmOrderActivity")

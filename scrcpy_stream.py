@@ -15,6 +15,14 @@ class ScrcpyError(RuntimeError):
     pass
 
 
+def configure_low_delay(codec) -> None:
+    """单线程低延迟解码，避免为了重排序多攒一帧（大约一个帧间隔）。"""
+    from av.codec.context import Flags
+
+    codec.thread_count = 1
+    codec.flags |= Flags.low_delay
+
+
 def default_server_path() -> Path:
     bundle = getattr(sys, "_MEIPASS", None)
     if bundle:
@@ -65,6 +73,11 @@ class ScrcpyStream:
 
         self._device = adb.device(serial=self.serial)
         self._codec = CodecContext.create("h264", "r")
+        try:
+            configure_low_delay(self._codec)
+        except Exception:
+            # 解码参数失败时仍用默认解码器，不能因此放弃整路视频
+            pass
         try:
             self._device.sync.push(str(self.server_path), REMOTE_SERVER)
             self._server = self._device.shell(
@@ -155,8 +168,12 @@ class ScrcpyStream:
             try:
                 packets = self._codec.parse(raw)
                 for packet in packets:
+                    # 一个包里可能有多帧；只把最后一帧转成图像，丢掉已经过期的帧
+                    pending = None
                     for frame in self._codec.decode(packet):
-                        latest = frame.to_ndarray(format="bgr24")
+                        pending = frame
+                    if pending is not None:
+                        latest = pending.to_ndarray(format="bgr24")
             except InvalidDataError:
                 continue
         if latest is not None:

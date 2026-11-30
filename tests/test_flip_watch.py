@@ -790,3 +790,85 @@ def test_watch_submit_ready_hits_fixed_button(tmp_path):
     assert flip_watch.watch_submit_ready(
         FakeStream(), (960, 2613), (1220, 2712), 0.2, template_dir=tmp_path
     ) is True
+
+
+def test_template_hit_finds_non_native_scale():
+    """原始尺寸对不上时，仍要用其它尺度做全分辨率确认。"""
+    import cv2
+    import numpy as np
+
+    pattern = np.tile(np.arange(60, dtype=np.uint8), (20, 2))
+    template = cv2.resize(pattern, (120, 40), interpolation=cv2.INTER_NEAREST)
+    small = cv2.resize(template, (60, 20), interpolation=cv2.INTER_AREA)
+    frame = np.zeros((120, 200, 3), dtype=np.uint8)
+    frame[98:118, 20:80] = small[:, :, None]
+    crop = flip_watch._scrcpy_crop(frame, None, None)
+    stats = {}
+
+    assert flip_watch._scrcpy_template_hit(
+        crop, [("buy", template)], cv2, stats=stats
+    ) is True
+    assert stats["scale"] != 1.0
+    assert stats["score"] >= flip_watch.SCRCPY_TEMPLATE_THRESHOLD
+
+
+def test_watch_sku_confirm_waits_until_armed(tmp_path):
+    import threading
+    import time
+
+    import cv2
+
+    frame = _sku_frame()
+    cv2.imwrite(
+        str(tmp_path / "sku-confirm.png"),
+        cv2.cvtColor(frame[1505:1575, 430:702], cv2.COLOR_BGR2GRAY),
+    )
+    armed = threading.Event()
+
+    class FakeStream:
+        def read_latest(self):
+            return frame
+
+    def release():
+        time.sleep(0.06)
+        armed.set()
+
+    threading.Thread(target=release, daemon=True).start()
+    started = time.monotonic()
+
+    assert flip_watch.watch_sku_confirm(
+        FakeStream(),
+        (960, 2613),
+        (1220, 2712),
+        0.5,
+        template_dir=tmp_path,
+        armed=armed,
+    ) is True
+    assert time.monotonic() - started >= 0.05
+
+
+def test_watch_submit_ready_stops_without_clicking(tmp_path):
+    import threading
+
+    import cv2
+
+    frame = _sku_frame()
+    cv2.imwrite(
+        str(tmp_path / "sku-submit.png"),
+        cv2.cvtColor(frame[1505:1575, 430:702], cv2.COLOR_BGR2GRAY),
+    )
+    stop = threading.Event()
+    stop.set()
+
+    class FakeStream:
+        def read_latest(self):
+            return frame
+
+    assert flip_watch.watch_submit_ready(
+        FakeStream(),
+        (960, 2613),
+        (1220, 2712),
+        0.3,
+        template_dir=tmp_path,
+        stop=stop,
+    ) is False

@@ -80,6 +80,8 @@ SUBMIT_SETTLE_SECONDS = 0.4
 SUBMIT_MIN_SETTLE_SECONDS = 0.08
 # 票档页出现首帧后，给「确定」按钮模板感知的预算；超时直接按坐标点击
 SKU_CONFIRM_WAIT = 0.4
+# 与 _wait_drawn 的默认窗口一致：页面跳转超过这个时间就不再干等首帧事件
+PAGE_DRAWN_TIMEOUT = 1.2
 # 手机时钟与服务器时钟偏差超过该值时，放行改用服务器时钟（大麦按钮以服务端开售为准）
 CLOCK_SWITCH_THRESHOLD = 0.15
 # 提交后只做一次轻量校验，不补点
@@ -1084,6 +1086,7 @@ class DamaiBot:
 
     def _close_flip_stream(self):
         """关闭开售前启动的 Scrcpy 流；重复调用安全。"""
+        self._stop_button_watch()
         stream = getattr(self, "_flip_stream", None)
         self._flip_stream = None
         if stream is None:
@@ -1092,6 +1095,98 @@ class DamaiBot:
             stream.stop()
         except Exception:
             pass
+
+    def _seen_drawn(self, marker):
+        """首帧事件是否已经到；没有 logcat 时最多每 30 毫秒 dumpsys 一次。"""
+        watcher = getattr(self, "_activity_watch", None)
+        if watcher and getattr(watcher, "running", True) and hasattr(watcher, "seen_displayed"):
+            return bool(watcher.seen_displayed(marker))
+        drawn = getattr(self, "_activity_drawn", None)
+        if not callable(drawn):
+            return False
+        now = time.perf_counter()
+        if now - getattr(self, "_drawn_poll_at", 0.0) < 0.03:
+            return False
+        self._drawn_poll_at = now
+        return bool(drawn(marker))
+
+    def _stop_button_watch(self):
+        race = getattr(self, "_button_race", None)
+        self._button_race = None
+        if race is None:
+            return
+        race.stop.set()
+        thread = race.thread
+        if thread is not threading.current_thread() and thread.is_alive():
+            thread.join(0.05)
+
+    def _start_button_watch(self, kind, point, timeout, armed=None):
+        """后台盯票档「确定」或确认页「立即提交」。没有视频流时返回 None。"""
+        stream = getattr(self, "_flip_stream", None)
+        if stream is None:
+            return None
+        self._stop_button_watch()
+        hit = threading.Event()
+        stop = threading.Event()
+
+        def run():
+            try:
+                from flip_watch import watch_sku_confirm, watch_submit_ready
+
+                fn = watch_sku_confirm if kind == "sku" else watch_submit_ready
+                if fn(
+                    stream,
+                    point,
+                    self._adb_size(),
+                    timeout,
+                    template_dir=getattr(self.config, "flip_template_dir", "") or None,
+                    armed=armed,
+                    stop=stop,
+                ):
+                    hit.set()
+            except Exception as exc:  # noqa: BLE001 - 模板失败只降级，不阻断点击
+                print(f"{kind} 模板感知不可用（{exc}），改为等首帧后按坐标点击")
+
+        thread = threading.Thread(target=run, name=f"{kind}-template", daemon=True)
+        thread.start()
+        race = SimpleNamespace(hit=hit, stop=stop, thread=thread, kind=kind)
+        self._button_race = race
+        return race
+
+    def _wait_button_race(self, race, marker, label, budget, kind):
+        """模板命中立刻返回；否则等首帧，再给 budget 秒，超时按坐标兜底。
+
+        视频里按钮已经可点时，不必再等 logcat 的 Displayed。
+        """
+        if race is None:
+            return False
+        started = time.perf_counter()
+        drawn_at = None
+        try:
+            while True:
+                if race.hit.is_set():
+                    if drawn_at is None:
+                        self._mark(f"{label}可点")
+                    hit_label = "票档页模板命中" if kind == "sku" else "确认页模板命中"
+                    print(
+                        f"{label}模板命中（{(time.perf_counter() - started) * 1000:.0f} 毫秒），"
+                        "立即点击"
+                    )
+                    self._mark(hit_label)
+                    return True
+                now = time.perf_counter()
+                if drawn_at is None and (
+                    self._seen_drawn(marker) or now - started >= PAGE_DRAWN_TIMEOUT
+                ):
+                    self._mark(f"{label}可点")
+                    drawn_at = now
+                if drawn_at is not None and now - drawn_at >= max(budget, 0.0):
+                    fallback = "票档页兜底点击" if kind == "sku" else "确认页稳定"
+                    self._mark(fallback)
+                    return False
+                time.sleep(0.004)
+        finally:
+            self._stop_button_watch()
 
     def _wait_sku_confirm_ready(self, point):
         """票档页首帧后最多等 SKU_CONFIRM_WAIT 秒模板命中；返回是否命中。
@@ -1222,7 +1317,7 @@ class DamaiBot:
         block = blocks[1] if len(blocks) > 1 else blocks[0]
         return "reportedDrawn=true" in block or "nowVisible=true" in block
 
-    def _wait_drawn(self, marker, label, timeout=1.2):
+    def _wait_drawn(self, marker, label, timeout=PAGE_DRAWN_TIMEOUT):
         """等页面首帧绘制完成；事件感知可用时不再轮询 dumpsys。"""
         started = time.perf_counter()
         watcher = getattr(self, "_activity_watch", None)
@@ -1263,17 +1358,49 @@ class DamaiBot:
         """
         print("极速模式：按坐标直点（不 dump、不 OCR）")
         # 翻转感知刚在详情页命中底栏按钮，这里不再 dump 一次，放行后直接发点击。
+        submit_race = None
+        submit_armed = None
         marker = self._tap_buy_bar_until_next_page(self._buy_bar_point())
         if "NcovSkuActivity" in marker:
-            self._wait_drawn("NcovSkuActivity", "票档页")
-            self._mark("票档页可点")
             point = self._resolve_point(self.config.confirm_point, CONFIRM_POINT_RATIO)
-            # 首帧后最多等 0.4 秒模板命中；没命中就立刻按坐标点击
-            self._wait_sku_confirm_ready(point)
+            # 页面跳转期间就开始认「确定」。视频里按钮可点就点，不等 Displayed
+            # 打点之后再冷启动匹配；没有视频流时仍是先等首帧、再匹配。
+            sku_race = self._start_button_watch(
+                "sku", point, PAGE_DRAWN_TIMEOUT + SKU_CONFIRM_WAIT
+            )
+            if sku_race is None:
+                self._wait_drawn("NcovSkuActivity", "票档页")
+                self._mark("票档页可点")
+                self._wait_sku_confirm_ready(point)
+            else:
+                self._wait_button_race(
+                    sku_race, "NcovSkuActivity", "票档页", SKU_CONFIRM_WAIT, "sku"
+                )
             confirm_tap_at = time.perf_counter()
             self._adb_tap(*point)
             print(f"点击“确定” {point}")
             self._mark("点击确定")
+            # 确认页模板在跳转过程中把帧抽干；等确认页出现后再允许命中，
+            # 避免把票档页的「确定」认成「立即提交」。
+            submit_point = self._resolve_point(
+                self.config.submit_point, SUBMIT_POINT_RATIO
+            )
+            submit_settle = getattr(
+                self.config, "submit_settle_seconds", SUBMIT_SETTLE_SECONDS
+            )
+            submit_armed = threading.Event()
+            submit_race = None
+            if (
+                getattr(self, "_flip_stream", None) is not None
+                and self.config.if_commit_order
+                and not getattr(self.config, "dry_run", False)
+            ):
+                submit_race = self._start_button_watch(
+                    "submit",
+                    submit_point,
+                    2.0 + PAGE_DRAWN_TIMEOUT + max(submit_settle, 0.0),
+                    armed=submit_armed,
+                )
             # 预约模式：确定首次 + 补点一次，不做 OCR 自动选票档。
             marker = self._wait_any_activity(
                 ("DmOrderActivity",), time.perf_counter() + 2.0,
@@ -1300,29 +1427,45 @@ class DamaiBot:
                         since=confirm_tap_at,
                     )
             if not marker:
+                self._stop_button_watch()
                 raise RuntimeError(
                     "“确定”已点一次并补点一次，仍未进入确认页："
                     "请确认大麦预约已预选场次/票档/观演人，"
                     "或核对「确定」坐标配置；预约模式不自动选票档，直接结束"
                 )
         if marker != "DmOrderActivity":
+            self._stop_button_watch()
             raise TimeoutError("没有进入订单确认页")
         if getattr(self.config, "dry_run", False):
+            self._stop_button_watch()
             print("演练模式：已到确认页，不点击“立即提交”")
             return True
         if not self.config.if_commit_order:
+            self._stop_button_watch()
             print("已到确认页（极速模式不读页面）；自动提交已关闭")
             return True
-        self._wait_drawn("DmOrderActivity", "确认页")
-        self._mark("确认页可点")
-        settle = getattr(self.config, "submit_settle_seconds", SUBMIT_SETTLE_SECONDS)
-        hit, waited = self._wait_submit_ready(max(settle, 0.0))
         submit = self._resolve_point(self.config.submit_point, SUBMIT_POINT_RATIO)
-        if not hit:
-            left = max(settle - waited, 0.0)
-            if left > 0:
-                time.sleep(left)
-            self._mark("确认页稳定")
+        settle = getattr(self.config, "submit_settle_seconds", SUBMIT_SETTLE_SECONDS)
+        if submit_race is None:
+            # 底栏直接进了确认页：此时才开始盯「立即提交」，和首帧等待并行
+            submit_race = self._start_button_watch(
+                "submit", submit, PAGE_DRAWN_TIMEOUT + max(settle, 0.0)
+            )
+        elif submit_armed is not None:
+            submit_armed.set()
+        if submit_race is None:
+            self._wait_drawn("DmOrderActivity", "确认页")
+            self._mark("确认页可点")
+            hit, waited = self._wait_submit_ready(max(settle, 0.0))
+            if not hit:
+                left = max(settle - waited, 0.0)
+                if left > 0:
+                    time.sleep(left)
+                self._mark("确认页稳定")
+        else:
+            self._wait_button_race(
+                submit_race, "DmOrderActivity", "确认页", settle, "submit"
+            )
         self._submit_attempted = True
         self._adb_tap(*submit)
         print(f"点击“立即提交” {submit}")

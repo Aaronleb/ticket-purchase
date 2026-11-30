@@ -1,8 +1,22 @@
 import hashlib
 
 import numpy as np
+import pytest
 
 from scrcpy_stream import SERVER_SHA256, ScrcpyStream, default_server_path
+
+
+def test_low_delay_decoder_uses_one_thread():
+    pytest.importorskip("av")
+    from av.codec.context import CodecContext, Flags
+
+    from scrcpy_stream import configure_low_delay
+
+    codec = CodecContext.create("h264", "r")
+    configure_low_delay(codec)
+
+    assert codec.thread_count == 1
+    assert int(codec.flags) & int(Flags.low_delay)
 
 
 def test_bundled_server_matches_official_checksum():
