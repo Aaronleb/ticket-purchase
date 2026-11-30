@@ -272,7 +272,9 @@ def test_templates_load_from_non_ascii_path(tmp_path):
 
     directory = tmp_path / "天风" / "flip-templates"
     directory.mkdir(parents=True)
-    cv2.imwrite(str(directory / "buy.png"), np.zeros((15, 60), dtype=np.uint8))
+    flip_watch._imwrite_png(
+        cv2, directory / "buy.png", np.zeros((15, 60), dtype=np.uint8)
+    )
 
     names = [name for name, _ in flip_watch._load_scrcpy_templates(cv2, directory)]
 
@@ -285,7 +287,7 @@ def test_imread_gray_does_not_use_cv2_imread(mocker, tmp_path):
     import numpy as np
 
     path = tmp_path / "天风.png"
-    cv2.imwrite(str(path), np.zeros((10, 10), dtype=np.uint8))
+    flip_watch._imwrite_png(cv2, path, np.zeros((10, 10), dtype=np.uint8))
     mocker.patch.object(cv2, "imread", side_effect=AssertionError("不应调用 cv2.imread"))
 
     image = flip_watch._imread_gray(cv2, path)
