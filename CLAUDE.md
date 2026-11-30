@@ -3,7 +3,7 @@
 This file contains project-specific context and instructions for Claude.
 
 ## Project Overview
-Python project for ticket purchasing automation on Damai.com
+Python project for Android ticket purchasing automation on Damai.
 
 ## Testing Commands
 - Run tests: `poetry run test` or `poetry run tests`

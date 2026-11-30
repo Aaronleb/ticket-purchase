@@ -11,11 +11,9 @@ const phaseLabels = {
   stopped: "已停止",
   error: "需要处理",
 };
-const activePhases = new Set(["waiting_login", "checking", "grabbing", "stopping"]);
-let currentPlatform = "pc";
-let currentConfig = {};
+const activePhases = new Set(["checking", "grabbing", "stopping"]);
 let currentAndroidConfig = {};
-let currentStatus = { phase: "idle", running: false, enabled_platforms: ["pc", "android"] };
+let currentStatus = { phase: "idle", running: false, enabled_platforms: ["android"] };
 let androidDevices = [];
 let managedAppium = false;
 let toastTimer;
@@ -38,36 +36,6 @@ function toast(message, error = false) {
   element.classList.toggle("error", error);
   element.classList.add("visible");
   toastTimer = setTimeout(() => element.classList.remove("visible"), 3200);
-}
-
-function splitValues(value) {
-  return [...new Set(value.split(/[,，、\n;；]/).map((item) => item.trim()).filter(Boolean))];
-}
-
-function readConfig() {
-  return {
-    ...currentConfig,
-    target_url: $("#target-url").value.trim(),
-    city: $("#city").value.trim(),
-    dates: splitValues($("#dates").value),
-    prices: splitValues($("#prices").value),
-    users: splitValues($("#users").value),
-    fast_mode: $("#fast-mode").checked,
-    if_listen: $("#if-listen").checked,
-    if_commit_order: $("#if-commit").checked,
-  };
-}
-
-function fillConfig(config) {
-  currentConfig = { ...config };
-  $("#target-url").value = config.target_url || "";
-  $("#city").value = config.city || "";
-  $("#dates").value = (config.dates || []).join("，");
-  $("#prices").value = (config.prices || []).join("，");
-  $("#users").value = (config.users || []).join("，");
-  $("#fast-mode").checked = Boolean(config.fast_mode);
-  $("#if-listen").checked = Boolean(config.if_listen);
-  $("#if-commit").checked = Boolean(config.if_commit_order);
 }
 
 function readAndroidConfig() {
@@ -120,12 +88,7 @@ function fillAndroidConfig(config) {
   updateAndroidTotal();
 }
 
-function validateConfig(config, platform, options = {}) {
-  if (platform === "pc") {
-    if (!config.users.length) throw new Error("请至少填写一位观演人");
-    if (!config.target_url) throw new Error("请先填写演出详情页链接");
-    return;
-  }
+function validateConfig(config, options = {}) {
   if (!config.server_url) throw new Error("请填写 Appium 服务地址");
   if (!config.device_name) throw new Error("请填写 adb devices 显示的设备名");
   if (!config.platform_version) throw new Error("请填写 Android 版本");
@@ -143,41 +106,18 @@ function validateConfig(config, platform, options = {}) {
   if (saleTimestamp <= Date.now()) throw new Error("抢购时间已过，请选择未来时间");
 }
 
-function setPlatform(platform, force = false) {
-  if (!force && activePhases.has(currentStatus.phase)) return;
-  currentPlatform = platform;
-  document.querySelectorAll("[data-platform]").forEach((button) => {
-    const selected = button.dataset.platform === platform;
-    button.classList.toggle("active", selected);
-    button.setAttribute("aria-pressed", String(selected));
-  });
-  document.querySelectorAll("[data-platform-panel]").forEach((panel) => {
-    panel.hidden = panel.dataset.platformPanel !== platform;
-  });
-  const android = platform === "android";
-  $("#start-label").textContent = android ? "开始安卓抢票" : "开始 PC 抢票";
-  $("#check-button").textContent = android ? "检查安卓环境" : "运行环境自检";
-  $("#check-hint").textContent = android
-    ? managedAppium
-      ? "检查内置 Appium、ADB、设备与大麦 App，无需手动启动服务。"
-      : "检查 Appium 客户端、服务、ADB 设备与大麦 App。服务命令：appium --address 127.0.0.1 --port 4723"
-    : "自检会检查 Python、Selenium、Chrome 与 ChromeDriver。";
-  $("#android-check-results").hidden = !android || !$("#android-check-results").children.length;
+function updateCheckHint() {
+  $("#check-hint").textContent = managedAppium
+    ? "检查内置 Appium、ADB、设备与大麦 App，无需手动启动服务。"
+    : "检查 Appium 客户端、服务、ADB 设备与大麦 App。服务命令：appium --address 127.0.0.1 --port 4723";
 }
 
 function updateStatus(status) {
   currentStatus = { ...currentStatus, ...status };
   managedAppium = Boolean(currentStatus.managed_appium);
-  const platforms = currentStatus.enabled_platforms || ["pc", "android"];
-  $("#platform-switch").hidden = platforms.length < 2;
   $("#android-server-field").hidden = managedAppium;
   $("#android-server-url").required = !managedAppium;
-  if (!platforms.includes("android") && currentPlatform !== "pc") setPlatform("pc", true);
-  if (!platforms.includes("pc") && currentPlatform !== "android") setPlatform("android", true);
-  if (currentStatus.running && currentStatus.task) {
-    const taskPlatform = currentStatus.task === "android" ? "android" : "pc";
-    if (taskPlatform !== currentPlatform) setPlatform(taskPlatform, true);
-  }
+  updateCheckHint();
   const phase = currentStatus.phase || "idle";
   const active = activePhases.has(phase);
   $("#status-text").textContent = phaseLabels[phase] || phase;
@@ -186,10 +126,7 @@ function updateStatus(status) {
   $("#start-button").hidden = active;
   $("#stop-button").hidden = !active;
   $("#stop-button").disabled = phase === "stopping";
-  $("#login-button").hidden = phase === "waiting_login";
-  $("#login-complete-button").hidden = phase !== "waiting_login";
-  for (const selector of ["#login-button", "#check-button", "#android-network-test", "#android-performance-test", "#android-prewarm"]) $(selector).disabled = active;
-  document.querySelectorAll("[data-platform]").forEach((button) => { button.disabled = active; });
+  for (const selector of ["#check-button", "#android-network-test", "#android-performance-test", "#android-prewarm"]) $(selector).disabled = active;
   $("#start-button").disabled = active;
 
   const runtime = currentStatus.runtime || {};
@@ -197,16 +134,12 @@ function updateStatus(status) {
     starting: "内置 Appium 正在启动",
     ready: "内置 Appium 已就绪，无需配置环境",
     error: runtime.message || "内置 Appium 启动失败",
-    external: "安卓端不读取 PC Cookie",
+    external: "请先在手机大麦 App 中登录并完成预约",
   };
   $("#android-runtime-status").textContent = runtimeMessages[runtime.state] || runtime.message || "正在读取服务状态";
   $("#android-prep-title").textContent = managedAppium ? "连接并准备手机" : "手动准备手机";
   $("#android-appium-prep").textContent = managedAppium ? "连接手机并允许 USB 调试授权" : "启动 Appium 服务并连接设备";
 
-  const loggedIn = Boolean(currentStatus.logged_in);
-  $("#login-title").textContent = loggedIn ? "本机登录态已保存" : "尚未检测到登录态";
-  $("#login-description").textContent = loggedIn ? "启动时仍会由大麦校验 Cookie 是否有效" : "可打开扫码登录，或直接启动后按提示登录";
-  $("#account-icon").classList.toggle("logged-in", loggedIn);
   if (currentStatus.project_root) $("#project-root").textContent = currentStatus.project_root;
   $("#project-root").title = currentStatus.project_root || "";
 }
@@ -262,7 +195,7 @@ function renderAndroidChecks(report) {
     list.append(item);
   }
   container.append(list);
-  container.hidden = currentPlatform !== "android";
+  container.hidden = false;
 }
 
 function renderDiagnostics(container, report) {
@@ -568,25 +501,11 @@ async function calibrateNegativeTemplate() {
 }
 $("#android-calibrate-negative").addEventListener("click", calibrateNegativeTemplate);
 
-$("#config-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  try {
-    const config = readConfig();
-    validateConfig(config, "pc");
-    const saved = await api("/api/config", { method: "PUT", body: JSON.stringify(config) });
-    fillConfig(saved);
-    $("#save-state").textContent = "配置已保存";
-    toast("PC 演出与观演人配置已保存");
-  } catch (error) {
-    toast(error.message, true);
-  }
-});
-
 $("#android-config-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
     const config = readAndroidConfig();
-    validateConfig(config, "android");
+    validateConfig(config);
     const saved = await api("/api/android/config", { method: "PUT", body: JSON.stringify(config) });
     fillAndroidConfig(saved);
     $("#android-save-state").textContent = "安卓配置已保存";
@@ -596,15 +515,10 @@ $("#android-config-form").addEventListener("submit", async (event) => {
   }
 });
 
-document.querySelectorAll("[data-platform]").forEach((button) => {
-  button.addEventListener("click", () => setPlatform(button.dataset.platform));
-});
-
 $("#start-button").addEventListener("click", async () => {
   try {
-    const platform = currentPlatform;
-    const config = platform === "android" ? readAndroidConfig() : readConfig();
-    validateConfig(config, platform);
+    const config = readAndroidConfig();
+    validateConfig(config);
     if (config.if_commit_order) {
       const dialog = $("#commit-dialog");
       dialog.returnValue = "";
@@ -615,10 +529,9 @@ $("#start-button").addEventListener("click", async () => {
       if (!confirmed) return;
     }
     $("#start-button").disabled = true;
-    const path = platform === "android" ? "/api/android/start" : "/api/start";
-    const status = await api(path, { method: "POST", body: JSON.stringify(config) });
+    const status = await api("/api/android/start", { method: "POST", body: JSON.stringify(config) });
     updateStatus(status);
-    toast(platform === "android" ? "安卓抢票进程已启动" : "PC 抢票进程已启动");
+    toast("安卓抢票进程已启动");
   } catch (error) {
     toast(error.message, true);
     $("#start-button").disabled = false;
@@ -635,20 +548,12 @@ $("#stop-button").addEventListener("click", async () => {
 });
 
 $("#check-button").addEventListener("click", async () => {
-  if (currentPlatform === "pc") {
-    try {
-      updateStatus(await api("/api/check", { method: "POST" }));
-    } catch (error) {
-      toast(error.message, true);
-    }
-    return;
-  }
   const button = $("#check-button");
   button.disabled = true;
   button.textContent = "正在检查…";
   try {
     const config = readAndroidConfig();
-    validateConfig(config, "android");
+    validateConfig(config);
     await api("/api/android/config", { method: "PUT", body: JSON.stringify(config) });
     fillAndroidConfig(config);
     const report = await api("/api/android/check", { method: "POST" });
@@ -659,23 +564,6 @@ $("#check-button").addEventListener("click", async () => {
   } finally {
     button.disabled = activePhases.has(currentStatus.phase);
     button.textContent = "检查安卓环境";
-  }
-});
-
-$("#login-button").addEventListener("click", async () => {
-  try {
-    updateStatus(await api("/api/login", { method: "POST" }));
-    toast("已打开 Chrome，请完成扫码登录");
-  } catch (error) {
-    toast(error.message, true);
-  }
-});
-
-$("#login-complete-button").addEventListener("click", async () => {
-  try {
-    updateStatus(await api("/api/login/complete", { method: "POST" }));
-  } catch (error) {
-    toast(error.message, true);
   }
 });
 
@@ -717,7 +605,6 @@ async function initialize() {
   try {
     const [status, logs] = await Promise.all([api("/api/status"), api("/api/logs")]);
     updateStatus(status);
-    if ((status.enabled_platforms || ["pc"]).includes("pc")) fillConfig(await api("/api/config"));
     replaceLogs(logs.logs);
     await initializeAndroid();
   } catch (error) {
@@ -727,5 +614,4 @@ async function initialize() {
   connectEvents();
 }
 
-setPlatform("pc", true);
 initialize();

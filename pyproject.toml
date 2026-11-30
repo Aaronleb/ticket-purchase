@@ -1,17 +1,15 @@
 [tool.poetry]
 name = "damai-ticket-automation"
 version = "0.1.0"
-description = "Automated ticket purchasing system for Damai.com"
+description = "Android ticket purchasing automation for Damai"
 authors = ["Your Name <your.email@example.com>"]
 readme = "README.md"
 packages = [
-    { include = "damai" },
     { include = "damai_appium" }
 ]
 
 [tool.poetry.dependencies]
 python = "^3.8"
-selenium = "4.18.1"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^8.0.0"
@@ -36,7 +34,6 @@ addopts = [
     "-ra",
     "--strict-markers",
     "--strict-config",
-    "--cov=damai",
     "--cov=damai_appium",
     "--cov-branch",
     "--cov-report=term-missing:skip-covered",
@@ -51,7 +48,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["damai", "damai_appium"]
+source = ["damai_appium"]
 omit = [
     "*/tests/*",
     "*/__init__.py",

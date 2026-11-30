@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
-import os
 import queue
 import sys
 import threading
@@ -20,28 +19,24 @@ from android_diagnostics import AndroidDiagnostics
 from android_prewarm import prewarm_ticket_page
 from time_sync import measure_time_sync
 from android_environment import AndroidEnvironment
-from config_store import ConfigError, ConfigStore, default_project_root
+from config_store import ConfigError, default_project_root
 from damai_appium.sale_clock import SHANGHAI
 from process_manager import ProcessManager, TaskBusy, TaskError, TaskNotRunning
 
 
 APP_ROOT = Path(__file__).resolve().parent
 STATIC_ROOT = APP_ROOT / "static"
-RUNTIME_ROOT = APP_ROOT / ".runtime"
 
 
 class WebApplication:
     def __init__(
         self,
         project_root: Path | str,
-        android_only: bool = False,
-        pc_only: bool = False,
         android_config_path: Path | str | None = None,
         android_command: list[str] | None = None,
         managed_server_url: str | None = None,
         runtime_status=None,
     ):
-        self.store = ConfigStore(project_root)
         self.android_store = AndroidConfigStore(
             project_root,
             config_path=android_config_path,
@@ -50,69 +45,20 @@ class WebApplication:
         self.android_environment = AndroidEnvironment()
         self.android_diagnostics = AndroidDiagnostics()
         self.manager = ProcessManager()
-        self.android_only = android_only
-        self.pc_only = pc_only
         self.android_command = android_command
         self.runtime_status = runtime_status or (lambda: {"state": "external"})
-        self.login_signal = RUNTIME_ROOT / "login.signal"
 
     def status(self) -> dict:
         status = self.manager.snapshot()
         status.update(
             {
-                "logged_in": self.store.cookie_path.is_file(),
-                "project_root": str(self.store.project_root),
-                "enabled_platforms": (
-                    ["android"]
-                    if self.android_only
-                    else (["pc"] if self.pc_only else ["pc", "android"])
-                ),
+                "project_root": str(self.android_store.project_root),
+                "enabled_platforms": ["android"],
                 "managed_appium": bool(self.android_store.managed_server_url),
                 "runtime": self.runtime_status(),
             }
         )
         return status
-
-    def require_pc(self) -> None:
-        if self.android_only:
-            raise ConfigError("此应用仅包含安卓抢票功能")
-
-    def start_check(self):
-        self.require_pc()
-        self.store.ensure_project()
-        return self.manager.start(
-            "check", [sys.executable, "check_environment.py"], self.store.damai_dir
-        )
-
-    def start_login(self):
-        self.require_pc()
-        self.store.ensure_project()
-        config = self.store.load()
-        self.login_signal.unlink(missing_ok=True)
-        command = [
-            sys.executable,
-            str(self.store.project_root / "tools" / "account_login.py"),
-            "--cookie",
-            str(self.store.cookie_path),
-            "--signal",
-            str(self.login_signal),
-            "--url",
-            config["index_url"],
-        ]
-        driver = self.store.damai_dir / "chromedriver"
-        if not driver.is_file():
-            # Windows 免安装包通过 CHROMEDRIVER_PATH 指向内置驱动
-            configured = os.environ.get("CHROMEDRIVER_PATH", "").strip()
-            if configured:
-                driver = Path(configured)
-        if driver.is_file():
-            command.extend(["--driver", str(driver)])
-        return self.manager.start("login", command, self.store.project_root)
-
-    def start_grab(self, payload):
-        self.require_pc()
-        self.store.save(payload)
-        return self.manager.start("grab", [sys.executable, "damai.py"], self.store.damai_dir)
 
     def check_android(self):
         report = self.android_environment.check(self.android_store.load())
@@ -328,16 +274,8 @@ class Handler(BaseHTTPRequestHandler):
             if method in {"POST", "PUT", "DELETE"}:
                 self._require_same_origin()
             app = self.application
-            if app.pc_only and path.startswith("/api/android"):
-                raise ConfigError("此安装包仅包含 PC 抢票功能，安卓入口不可用")
             if method == "GET" and path == "/api/status":
                 self._json(200, app.status())
-            elif method == "GET" and path == "/api/config":
-                app.require_pc()
-                self._json(200, app.store.load())
-            elif method == "PUT" and path == "/api/config":
-                app.require_pc()
-                self._json(200, app.store.save(self._read_json()))
             elif method == "GET" and path == "/api/android/config":
                 self._json(200, app.android_store.load())
             elif method == "PUT" and path == "/api/android/config":
@@ -348,8 +286,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"logs": app.manager.logs()})
             elif method == "GET" and path == "/api/events":
                 self._events()
-            elif method == "POST" and path == "/api/check":
-                self._json(200, app.start_check())
             elif method == "POST" and path == "/api/android/check":
                 self._json(200, app.check_android())
             elif method == "POST" and path == "/api/android/calibrate":
@@ -364,12 +300,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, app.network_test_android(self._read_json()))
             elif method == "POST" and path == "/api/android/performance-test":
                 self._json(200, app.performance_test_android(self._read_json()))
-            elif method == "POST" and path == "/api/login":
-                self._json(200, app.start_login())
-            elif method == "POST" and path == "/api/login/complete":
-                self._json(200, app.manager.complete_login(app.login_signal))
-            elif method == "POST" and path == "/api/start":
-                self._json(200, app.start_grab(self._read_json()))
             elif method == "POST" and path == "/api/android/start":
                 self._json(200, app.start_android(self._read_json()))
             elif method == "POST" and path == "/api/stop":
@@ -431,8 +361,6 @@ class Handler(BaseHTTPRequestHandler):
             self._error(404, "页面不存在")
             return
         body = file_path.read_bytes()
-        if file_path.name == "index.html":
-            body = self._render_index(body)
         content_type = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
         if content_type.startswith("text/") or content_type == "application/javascript":
             content_type += "; charset=utf-8"
@@ -444,38 +372,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:")
         self.end_headers()
         self.wfile.write(body)
-
-    def _render_index(self, body: bytes) -> bytes:
-        """根据应用平台模式调整首页初始渲染，避免 JS 加载前显示错误面板。"""
-        html = body.decode("utf-8")
-        if self.application.android_only:
-            html = html.replace(
-                'data-platform-panel="pc"',
-                'data-platform-panel="pc" hidden',
-            )
-            html = html.replace(
-                'data-platform-panel="android" hidden',
-                'data-platform-panel="android"',
-            )
-            html = html.replace(
-                'class="active" type="button" data-platform="pc" aria-pressed="true"',
-                'type="button" data-platform="pc" aria-pressed="false"',
-            )
-            html = html.replace(
-                'type="button" data-platform="android" aria-pressed="false"',
-                'class="active" type="button" data-platform="android" aria-pressed="true"',
-            )
-            html = html.replace(
-                'id="platform-switch" class="platform-switch reveal"',
-                'id="platform-switch" class="platform-switch reveal" hidden',
-            )
-            html = html.replace("开始 PC 抢票", "开始安卓抢票")
-        elif self.application.pc_only:
-            html = html.replace(
-                'id="platform-switch" class="platform-switch reveal"',
-                'id="platform-switch" class="platform-switch reveal" hidden',
-            )
-        return html.encode("utf-8")
 
     def do_GET(self):
         self._dispatch("GET")
@@ -495,28 +391,19 @@ def create_server(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="大麦 PC / 安卓抢票本机 Web 控制台")
+    parser = argparse.ArgumentParser(description="大麦安卓抢票本机 Web 控制台")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--host", default="127.0.0.1", help="仅允许本机地址")
     parser.add_argument("--project-root", type=Path, default=default_project_root())
     parser.add_argument("--no-browser", action="store_true")
-    parser.add_argument("--android-only", action="store_true", help="只启用安卓端，隐藏 PC 入口")
-    parser.add_argument("--pc-only", action="store_true", help="只启用 PC 端，隐藏安卓入口")
     args = parser.parse_args()
-    if args.android_only and args.pc_only:
-        parser.error("--android-only 与 --pc-only 不能同时使用")
     if args.host not in {"127.0.0.1", "localhost", "::1"}:
         parser.error("为避免远程触发抢票，只允许监听本机地址")
     if not 0 <= args.port <= 65535:
         parser.error("端口必须在 0 到 65535 之间")
 
     try:
-        server = create_server(
-            args.project_root,
-            args.port,
-            android_only=args.android_only,
-            pc_only=args.pc_only,
-        )
+        server = create_server(args.project_root, args.port)
     except OSError as exc:
         print(f"无法启动 Web 服务：{exc}", file=sys.stderr)
         return 1

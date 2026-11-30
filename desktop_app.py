@@ -393,7 +393,6 @@ def main(argv: list[str] | None = None) -> int:
         server = create_server(
             runtime / "ticket-purchase",
             args.port,
-            android_only=True,
             android_config_path=data_root / "config.jsonc",
             android_command=android_worker_command(resources),
             managed_server_url=service.server_url,

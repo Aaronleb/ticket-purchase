@@ -24,9 +24,6 @@ class TaskNotRunning(TaskError):
 
 class ProcessManager:
     PHASES = {
-        "login": "waiting_login",
-        "check": "checking",
-        "grab": "grabbing",
         "android": "grabbing",
     }
 
@@ -131,17 +128,12 @@ class ProcessManager:
             self._proc = proc
             self._task = task
             self._phase = self.PHASES[task]
-            self._message = {
-                "login": "请在 Chrome 中完成扫码登录",
-                "check": "正在检查运行环境",
-                "grab": "PC 抢票进程运行中",
-                "android": "安卓抢票进程运行中",
-            }[task]
+            self._message = "安卓抢票进程运行中"
             self._exit_code = None
             self._started_at = time.strftime("%Y-%m-%d %H:%M:%S")
             self._stop_requested = False
 
-        self._append_log(f"── 启动{ {'login': '扫码登录', 'check': '环境自检', 'grab': 'PC 抢票', 'android': '安卓抢票'}[task] } ──")
+        self._append_log("── 启动安卓抢票 ──")
         self._publish_status()
         threading.Thread(target=self._read_output, args=(proc,), daemon=True).start()
         return self.snapshot()
@@ -165,12 +157,7 @@ class ProcessManager:
                     self._message = "任务已停止"
                 elif code == 0:
                     self._phase = "idle"
-                    self._message = {
-                        "login": "登录流程结束，请检查登录状态",
-                        "check": "环境自检通过",
-                        "grab": "PC 抢票进程已结束，请在大麦确认订单状态",
-                        "android": "安卓抢票进程已结束，请在大麦 App 确认订单状态",
-                    }.get(self._task, "任务已结束")
+                    self._message = "安卓抢票进程已结束，请在大麦 App 确认订单状态"
                 else:
                     self._phase = "error"
                     self._message = f"任务异常退出（代码 {code}）"
@@ -212,16 +199,6 @@ class ProcessManager:
         except subprocess.TimeoutExpired:
             self._terminate_process_group(proc, force=True)
             proc.wait(timeout=2)
-        return self.snapshot()
-
-    def complete_login(self, signal_path: Path | str) -> dict:
-        with self._lock:
-            if self._task != "login" or self._proc is None or self._proc.poll() is not None:
-                raise TaskNotRunning("当前没有等待确认的扫码登录")
-        path = Path(signal_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("done\n", encoding="utf-8")
-        self._append_log("已确认登录，正在保存 Cookie")
         return self.snapshot()
 
     def shutdown(self) -> None:

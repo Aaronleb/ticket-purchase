@@ -16,9 +16,6 @@ class AndroidApiTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
-        (self.root / "damai").mkdir()
-        (self.root / "damai" / "damai.py").write_text("print('pc')\n", encoding="utf-8")
-        (self.root / "damai" / "check_environment.py").write_text("print('check')\n", encoding="utf-8")
         self.appium_dir = self.root / "damai_appium"
         self.appium_dir.mkdir()
         (self.appium_dir / "damai_app_v2.py").write_text(
@@ -305,11 +302,10 @@ class AndroidApiTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("详情页", error["error"])
 
-    def test_android_only_application_disables_pc_and_reports_runtime(self):
+    def test_packaged_application_reports_android_runtime(self):
         packaged = create_server(
             self.root,
             port=0,
-            android_only=True,
             android_config_path=self.root / "user-data" / "config.jsonc",
             android_command=["frozen-app", "--android-worker"],
             managed_server_url="http://127.0.0.1:49152",
@@ -320,8 +316,6 @@ class AndroidApiTests(unittest.TestCase):
             self.assertEqual(status["enabled_platforms"], ["android"])
             self.assertTrue(status["managed_appium"])
             self.assertEqual(status["runtime"]["state"], "ready")
-            with self.assertRaisesRegex(ValueError, "仅包含安卓"):
-                packaged.application.start_check()
         finally:
             packaged.server_close()
 
@@ -360,27 +354,6 @@ class AndroidApiTests(unittest.TestCase):
             self.assertIn("EACCES", result["checks"][0]["message"])
         finally:
             packaged.server_close()
-
-    def test_pc_only_application_hides_android_and_rejects_android_api(self):
-        packaged = create_server(self.root, port=0, pc_only=True)
-        port = packaged.server_address[1]
-        thread = threading.Thread(target=packaged.serve_forever, daemon=True)
-        thread.start()
-        try:
-            status = packaged.application.status()
-            self.assertEqual(status["enabled_platforms"], ["pc"])
-            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-            connection.request("GET", "/api/android/config")
-            response = connection.getresponse()
-            payload = json.loads(response.read().decode("utf-8"))
-            connection.close()
-            self.assertEqual(response.status, 400)
-            self.assertIn("仅包含 PC", payload["error"])
-        finally:
-            packaged.shutdown()
-            packaged.server_close()
-            thread.join(timeout=2)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -28,7 +28,7 @@ class ProcessManagerTests(unittest.TestCase):
             time.sleep(0.02)
         self.fail(f"等待状态 {phase} 超时，当前状态：{self.manager.snapshot()}")
 
-    def start_script(self, source, task="check"):
+    def start_script(self, source, task="android"):
         return self.manager.start(task, [sys.executable, "-c", source], self.cwd)
 
     def test_successful_process_streams_logs_and_exits(self):
@@ -52,12 +52,6 @@ class ProcessManagerTests(unittest.TestCase):
         status = self.wait_for_phase("stopped")
         self.assertFalse(status["running"])
         self.assertEqual(status["message"], "任务已停止")
-
-    def test_login_completion_writes_signal(self):
-        self.start_script("import time; time.sleep(30)", task="login")
-        signal = self.cwd / "login.signal"
-        self.manager.complete_login(signal)
-        self.assertEqual(signal.read_text(encoding="utf-8"), "done\n")
 
     def test_windows_stop_uses_taskkill_tree(self):
         proc = SimpleNamespace(pid=4321)

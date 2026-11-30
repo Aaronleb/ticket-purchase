@@ -1,6 +1,6 @@
-# 大麦 PC / 安卓抢票工具
+# 大麦安卓抢票工具
 
-本目录是唯一项目目录，包含 PC 与安卓抢票脚本、本地 Web 控制台、macOS 独立窗口应用及 DMG 打包文件。
+本目录通过安卓手机上的大麦 App 抢票，包含本地 Web 控制台、macOS 独立窗口应用及打包文件。
 
 ## Mac DMG 安卓版
 
@@ -48,32 +48,9 @@ python3 -m venv .venv
 ./start_web.sh --port 8080
 ```
 
-服务只监听本机地址，不接收账号密码。开发模式默认直接控制本项目的 `damai/` 和 `damai_appium/`。
+服务只监听本机地址，不接收账号密码。开发模式直接控制本项目的 `damai_appium/`。
 
-## Windows 免安装包（仅 PC）
-
-在 macOS/Linux 上可组装 Windows 免安装版，产物不需要目标机安装 Python：
-
-```bash
-./packaging/build_windows_portable.sh
-# 产物：dist/ticket-purchase-windows-pc/ 和 dist/ticket-purchase-windows-pc.zip
-```
-
-把 zip 拷到 Windows 10/11 解压，双击 `启动抢票.bat` 即可。包内使用官方嵌入式 Python 3.12、win_amd64 依赖，以及与 ChromeDriver 同版本的 Chrome for Testing，因此目标机不需要安装 Python、Chrome 或驱动；配置与 Cookie 都保存在解压目录内。
-
-该包只包含 PC 抢票组件，不包含 Appium、adb、Node.js，因此安卓入口不可用。启动脚本会带 `--pc-only`，控制台只显示 PC 表单；需要完整安卓功能时请使用 macOS 的 DMG，或下载 `DamaiAndroid-windows-x64.zip`。
-
-### 用 GitHub Actions 构建 Windows 包
-
-仓库内置 `.github/workflows/build-windows-pc.yml`，在 GitHub 的 Windows 机器上执行同一套组装脚本：
-
-1. 推送到 `feature_yuyue` 分支（或手动触发 `Build Windows PC Package`）。
-2. 打开 Actions 中该次运行，等待 `build` 任务通过。
-3. 在页面底部 Artifacts 下载 `ticket-purchase-windows-pc`，解压一次即得到 `ticket-purchase-windows-pc/` 目录，拷到 Windows 后双击其中的 `启动抢票.bat`。
-
-工作流会缓存嵌入式 Python 和 Chrome for Testing 下载，并用包内自带的 `python.exe` 做导入冒烟测试（`selenium`、`android_prewarm`、`app`），失败时不会产出包。
-
-## Windows 免安装包（安卓版）
+## Windows 免安装包
 
 `.github/workflows/build-windows-android.yml` 在 GitHub Actions 的 Windows 机器上用 PyInstaller 构建安卓版：
 
@@ -98,16 +75,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build_windows_android.ps1
 
 macOS DMG 的构建流程（`packaging/build_dmg.sh`、`packaging/DamaiAndroid.spec`）保持不变，同一个 spec 会按平台生成 `.app` 或 Windows onedir。
 
-### PC 使用顺序
-
-1. 选择“PC”，填写演出链接、城市、日期、票价和观演人，保存配置。
-2. 点击“运行环境自检”。
-3. 没有登录态时，点击“打开扫码登录”，扫码后回到页面点击“我已完成登录”。
-4. 点击“开始 PC 抢票”；需要停止时点击“停止任务”。
-
-PC 配置写入 `damai/config.json`，登录 Cookie 写入 `damai/damai_cookies.pkl`。
-
-### 安卓开发模式
+### 开发模式使用顺序
 
 源码 Web 模式需要额外准备 Appium 服务、UiAutomator2 驱动和 Android SDK Platform-Tools，并确保 `adb` 在 `PATH` 中。手机安装官方大麦 App，提前登录、添加观演人并完成目标演出的原生预约。
 
@@ -117,11 +85,11 @@ appium driver install uiautomator2
 appium --address 127.0.0.1 --port 4723
 ```
 
-用 `adb devices` 确认设备在线，输出第一列就是控制台需要填写的设备名。在控制台选择“安卓”，填写设备、购票数量和抢购时间，保存后点击“检查安卓环境”。检查通过后再开始；程序会自动等待到设定时间，关闭自动提交时，脚本会停在订单确认页。
+用 `adb devices` 确认设备在线，输出第一列就是控制台需要填写的设备名。填写设备、购票数量和抢购时间，保存后点击“检查安卓环境”。检查通过后再开始；程序会自动等待到设定时间，关闭自动提交时，脚本会停在订单确认页。
 
 控制台还提供“网络测试”和“设备性能测试”：前者只读 ping、丢包、抖动与 Wi-Fi 信号，后者只读内存、温度、动画、帧率和大麦进程状态，都不会修改设备。每次抢票结束后会输出分段耗时表和一行 `[TIMING]` JSON，页面据此展示普通模式/极速模式的放行、票档页、确认页与提交耗时。
 
-安卓配置写入 `damai_appium/config.jsonc`。源码 Web 模式不会管理外部 Appium 服务，也不会把 PC Cookie 用作安卓登录态。
+安卓配置写入 `damai_appium/config.jsonc`。源码 Web 模式不会管理外部 Appium 服务，登录态以手机上的大麦 App 为准。
 
 ## 订单结果
 
@@ -148,7 +116,6 @@ appium --address 127.0.0.1 --port 4723
 
 ```text
 ticket-purchase/
-├── damai/             # PC 抢票
 ├── damai_appium/      # 安卓抢票
 ├── static/            # 本地控制台页面
 ├── tests/             # 控制台与抢票测试
