@@ -214,13 +214,95 @@ def test_after_sale_hit_reports_positive_delay(frozen, mocker):
 
 
 def test_expired_sale_time_does_not_start_sensor(frozen, mocker):
-    bot = make_bot([TARGET + timedelta(seconds=1)])
+    bot = make_bot([TARGET + timedelta(seconds=20)])
     factory = mocker.patch("flip_watch.make_scrcpy_watcher")
 
     with pytest.raises(SaleTimeError, match="已过"):
         bot._wait_for_sale_with_flip_watch()
     factory.assert_not_called()
     bot._wait_for_sale.assert_not_called()
+
+
+def test_slightly_late_sale_still_watches_for_flip(frozen, mocker):
+    """对时后目标早几百毫秒时仍在宽限内，不能直接放弃。"""
+    bot = make_bot(
+        [
+            TARGET + timedelta(seconds=1),
+            TARGET + timedelta(seconds=1),
+        ]
+    )
+    factory = mocker.patch(
+        "flip_watch.make_scrcpy_watcher",
+        return_value=("Scrcpy 模板", Mock(return_value=True)),
+    )
+
+    release = bot._wait_for_sale_with_flip_watch()
+
+    factory.assert_called_once()
+    assert release.released_at == TARGET + timedelta(seconds=1)
+
+
+def test_fast_mode_requires_buy_template_before_waiting():
+    bot = DamaiBot.__new__(DamaiBot)
+    bot.config = SimpleNamespace(
+        fast_mode=True, flip_template_dir="/no/such/template-dir"
+    )
+
+    with pytest.raises(SaleTimeError, match="底栏模板"):
+        bot._require_flip_templates()
+
+
+def test_has_buy_templates_ignores_negative_and_sku(tmp_path):
+    import cv2
+    import numpy as np
+
+    image = np.zeros((10, 10), dtype=np.uint8)
+    cv2.imwrite(str(tmp_path / "negative-yuyue.png"), image)
+    cv2.imwrite(str(tmp_path / "sku-confirm.png"), image)
+    assert flip_watch.has_buy_templates(tmp_path) is False
+
+    cv2.imwrite(str(tmp_path / "buy.png"), image)
+    assert flip_watch.has_buy_templates(tmp_path) is True
+
+
+def test_templates_load_from_non_ascii_path(tmp_path):
+    """Windows 用户名含中文时路径带非 ASCII 字符，模板仍必须能读出来。"""
+    import cv2
+    import numpy as np
+
+    directory = tmp_path / "天风" / "flip-templates"
+    directory.mkdir(parents=True)
+    cv2.imwrite(str(directory / "buy.png"), np.zeros((15, 60), dtype=np.uint8))
+
+    names = [name for name, _ in flip_watch._load_scrcpy_templates(cv2, directory)]
+
+    assert names == ["buy"]
+
+
+def test_imread_gray_does_not_use_cv2_imread(mocker, tmp_path):
+    """OpenCV 的 imread 在 Windows 中文路径下打不开文件，必须走字节解码。"""
+    import cv2
+    import numpy as np
+
+    path = tmp_path / "天风.png"
+    cv2.imwrite(str(path), np.zeros((10, 10), dtype=np.uint8))
+    mocker.patch.object(cv2, "imread", side_effect=AssertionError("不应调用 cv2.imread"))
+
+    image = flip_watch._imread_gray(cv2, path)
+
+    assert image is not None
+    assert image.shape == (10, 10)
+
+
+def test_imwrite_png_writes_non_ascii_path(tmp_path):
+    import cv2
+    import numpy as np
+
+    path = tmp_path / "天风" / "buy-live.png"
+    path.parent.mkdir()
+
+    assert flip_watch._imwrite_png(cv2, path, np.zeros((10, 10), dtype=np.uint8))
+    assert flip_watch._imread_gray(cv2, path) is not None
 
 
 def test_scrcpy_unchanged_frame_skips_template_matching(mocker, tmp_path):

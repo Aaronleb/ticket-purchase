@@ -28,6 +28,11 @@ class AdbSessionError(RuntimeError):
     """常驻 adb 会话不可用。"""
 
 
+def persistent_session_supported() -> bool:
+    """常驻会话依赖 Unix PTY；Windows 没有 pty/termios，必须退回单次 adb。"""
+    return os.name != "nt"
+
+
 class PtyTransport:
     """真实传输层：PTY 伪终端 + adb shell 子进程。
 
@@ -38,6 +43,9 @@ class PtyTransport:
     """
 
     def __init__(self, device: str, adb: str = "adb"):
+        if not persistent_session_supported():
+            raise AdbSessionError("当前系统不支持常驻 adb PTY 会话，请使用单次 adb 调用")
+
         import pty
         import termios
 

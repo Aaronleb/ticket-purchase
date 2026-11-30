@@ -141,6 +141,12 @@ def android_worker_command(resources: Path) -> list[str]:
 
 
 def run_android_worker() -> int:
+    # 输出走管道时 Windows 默认按 cp936 写；显式改成 UTF-8，和父进程解码一致。
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     from damai_appium.damai_app_v2 import DamaiBot
 
     bot = DamaiBot()

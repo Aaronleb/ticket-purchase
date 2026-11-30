@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -122,7 +123,8 @@ class DamaiBot:
         # 开售前 dump 一次底栏位置并缓存，放行瞬间只剩 1 次 adb tap
         self._buy_point = None
         # 常驻 adb shell 会话：None=未尝试，False=不可用，对象=可用
-        self._adb_session = None
+        # Windows 没有 pty/termios，直接标记不可用，避免每次启动都报错再退回
+        self._adb_session = False if os.name == "nt" else None
         # 屏幕尺寸只读一次，关键路径不再为“确定/提交”坐标跑 wm size
         self._screen_size = None
         # logcat 事件感知：None=未启动，False=不可用，对象=可用
@@ -1015,13 +1017,37 @@ class DamaiBot:
                 return
             time.sleep(remaining)
 
+    def _require_flip_templates(self):
+        """极速定时抢票前先确认模板存在，别等到开售前 30 秒才失败。"""
+        from flip_watch import buy_template_dir, has_buy_templates
+
+        template_dir = getattr(self.config, "flip_template_dir", "") or None
+        if has_buy_templates(template_dir):
+            return
+        directory = buy_template_dir(template_dir)
+        raise SaleTimeError(
+            f"极速模式缺少底栏模板（{directory}）。"
+            "请先在大麦正在售票的演出详情页点一次「采集当前页按钮坐标」完成校准，"
+            "或关闭极速模式后重试"
+        )
+
     def _wait_for_sale_with_flip_watch(self):
         """只在 Scrcpy 画面确认底栏翻转后放行：模板命中，或开售后稳定翻转时补采。"""
         target = parse_sale_time(self.config.sell_start_time)
         remaining = (target - datetime.now(SHANGHAI)).total_seconds()
+        if remaining <= -self.FLIP_POST_SALE_TIMEOUT:
+            raise SaleTimeError(
+                f"抢购时间已过 {-remaining:.1f} 秒，未执行购买；"
+                "请更新开售时间后重试"
+            )
         if remaining <= 0:
-            raise SaleTimeError("抢购时间已过，未执行购买")
-        if remaining > self.FLIP_WATCH_FROM:
+            # 对时后目标可能比本机早几百毫秒；仍在开售后宽限内，直接感知翻转，
+            # 不要因为“已经过点”就整单放弃。
+            print(
+                f"放行时刻已过 {-remaining:.3f} 秒，"
+                f"在 {self.FLIP_POST_SALE_TIMEOUT:g} 秒宽限内继续感知底栏翻转"
+            )
+        elif remaining > self.FLIP_WATCH_FROM:
             time.sleep(remaining - self.FLIP_WATCH_FROM)
 
         width, height = self._adb_size()
@@ -1421,6 +1447,8 @@ class DamaiBot:
             if run_now:
                 print("立即演练：开始点击底栏")
             else:
+                if self.config.fast_mode:
+                    self._require_flip_templates()
                 self._align_clock_with_phone()
                 if self.config.fast_mode:
                     release = self._wait_for_sale_with_flip_watch()

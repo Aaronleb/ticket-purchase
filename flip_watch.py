@@ -274,7 +274,7 @@ def _save_auto_template_async(image, directory, cv2):
         try:
             directory.mkdir(parents=True, exist_ok=True)
             destination = directory / f"auto-{int(time.time() * 1000)}.png"
-            cv2.imwrite(str(destination), image)
+            _imwrite_png(cv2, destination, image)
             existing = sorted(
                 directory.glob("auto-*.png"),
                 key=lambda path: path.stat().st_mtime,
@@ -298,7 +298,7 @@ def _save_live_template_async(image, directory, cv2):
             destination = directory / "buy-live.png"
             if destination.exists():
                 return
-            cv2.imwrite(str(destination), image)
+            _imwrite_png(cv2, destination, image)
             print(f"已保存开售态底栏模板：{destination.name}")
         except Exception:
             # 模板只是下次提速，失败不影响本次放行
@@ -310,9 +310,55 @@ def _save_live_template_async(image, directory, cv2):
 NEGATIVE_TEMPLATE_PREFIX = "negative-"
 
 
+def _imread_gray(cv2, path):
+    """读灰度模板；用字节流绕过 OpenCV 在 Windows 中文路径下的打开失败。"""
+    import numpy as np
+
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    if not data:
+        return None
+    return cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+
+
+def _imwrite_png(cv2, path, image) -> bool:
+    """写 PNG；同样走字节流，避免 Windows 中文用户名导致 cv2.imwrite 静默失败。"""
+    ok, buffer = cv2.imencode(".png", image)
+    if not ok:
+        return False
+    Path(path).write_bytes(buffer.tobytes())
+    return True
+
+
+def buy_template_dir(template_dir=None) -> Path:
+    """底栏模板目录：优先使用校准目录，未配置时用随包资源目录。"""
+    return Path(template_dir) if template_dir else SCRCPY_TEMPLATE_DIR
+
+
+def has_buy_templates(template_dir=None) -> bool:
+    """启动前快速检查底栏正面模板是否存在且是有效 PNG（不加载 OpenCV）。"""
+    directory = buy_template_dir(template_dir)
+    if not directory.is_dir():
+        return False
+    for path in directory.glob("*.png"):
+        if path.stem.startswith(NEGATIVE_TEMPLATE_PREFIX):
+            continue
+        if path.stem.startswith("sku-"):
+            continue
+        try:
+            with path.open("rb") as handle:
+                if handle.read(8) == b"\x89PNG\r\n\x1a\n":
+                    return True
+        except OSError:
+            continue
+    return False
+
+
 def _load_scrcpy_templates(cv2, template_dir=None):
     """正面模板：只加载详情页底栏模板，排除负向与票档页「确定」模板。"""
-    directory = Path(template_dir) if template_dir else SCRCPY_TEMPLATE_DIR
+    directory = buy_template_dir(template_dir)
     if not directory.is_dir():
         return []
     templates = []
@@ -321,19 +367,19 @@ def _load_scrcpy_templates(cv2, template_dir=None):
             continue
         if path.stem.startswith("sku-"):
             continue
-        image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        image = _imread_gray(cv2, path)
         if image is not None and image.size:
             templates.append((path.stem, image))
     return templates
 
 
 def _load_named_templates(cv2, prefix, template_dir=None):
-    directory = Path(template_dir) if template_dir else SCRCPY_TEMPLATE_DIR
+    directory = buy_template_dir(template_dir)
     if not directory.is_dir():
         return []
     templates = []
     for path in sorted(directory.glob(f"{prefix}*.png")):
-        image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        image = _imread_gray(cv2, path)
         if image is not None and image.size:
             templates.append((path.stem, image))
     return templates
@@ -351,14 +397,14 @@ def _load_submit_templates(cv2, template_dir=None):
 
 def _load_scrcpy_negatives(cv2, template_dir=None):
     """负向模板：命中“已预约/未开售”时拒绝放行。"""
-    directory = Path(template_dir) if template_dir else SCRCPY_TEMPLATE_DIR
+    directory = buy_template_dir(template_dir)
     if not directory.is_dir():
         return []
     negatives = []
     for path in sorted(
         directory.glob(f"{NEGATIVE_TEMPLATE_PREFIX}*.png")
     ):
-        image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        image = _imread_gray(cv2, path)
         if image is not None and image.size:
             negatives.append((path.stem, image))
     return negatives
@@ -484,7 +530,7 @@ def make_scrcpy_watcher(
     except ImportError as exc:
         raise FlipWatchError(f"Scrcpy 运行依赖不可用：{exc}") from exc
 
-    template_root = Path(template_dir) if template_dir else SCRCPY_TEMPLATE_DIR
+    template_root = buy_template_dir(template_dir)
     templates = _load_scrcpy_templates(cv2, template_dir)
     negatives = _load_scrcpy_negatives(cv2, template_dir)
     if not templates:

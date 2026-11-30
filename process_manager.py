@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import locale
 import os
 import queue
 import signal
@@ -8,6 +9,37 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
+
+
+def _output_encodings() -> tuple[str, ...]:
+    """按优先级返回解码子进程输出的候选编码，去重并保序。"""
+    candidates = ["utf-8"]
+    try:
+        preferred = locale.getpreferredencoding(False)
+    except (ValueError, LookupError):
+        preferred = ""
+    if preferred:
+        candidates.append(preferred)
+    # 中文 Windows 上子进程（尤其非 Python 程序）常按 cp936 输出
+    candidates.append("gbk")
+    seen = set()
+    ordered = []
+    for name in candidates:
+        key = name.lower()
+        if key not in seen:
+            seen.add(key)
+            ordered.append(name)
+    return tuple(ordered)
+
+
+def decode_output_line(raw: bytes) -> str:
+    """解码一行子进程输出：优先 UTF-8，失败时退回系统编码/GBK。"""
+    for encoding in _output_encodings():
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
 
 
 class TaskError(RuntimeError):
@@ -105,6 +137,10 @@ class ProcessManager:
                 raise TaskBusy("已有任务在运行，请先停止")
             child_env = os.environ.copy()
             child_env["PYTHONUNBUFFERED"] = "1"
+            # 管道输出不受 Windows 控制台代码页影响：强制子进程用 UTF-8，
+            # 否则中文日志会按 cp936 写入、被父进程按 UTF-8 解码成乱码。
+            child_env["PYTHONIOENCODING"] = "utf-8"
+            child_env["PYTHONUTF8"] = "1"
             if env:
                 child_env.update(env)
             try:
@@ -114,10 +150,6 @@ class ProcessManager:
                     env=child_env,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    bufsize=1,
                     start_new_session=True,
                 )
             except (OSError, ValueError) as exc:
@@ -149,8 +181,8 @@ class ProcessManager:
     def _read_output(self, proc) -> None:
         try:
             if proc.stdout is not None:
-                for line in proc.stdout:
-                    self._append_log(line.rstrip())
+                for raw in proc.stdout:
+                    self._append_log(decode_output_line(raw).rstrip())
         finally:
             if proc.stdout is not None:
                 proc.stdout.close()
