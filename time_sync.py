@@ -117,18 +117,41 @@ def resolve_adb() -> str:
     raise RuntimeError("未找到 adb")
 
 
-def measure_phone_offset(device: str, timeout: int = 10) -> float:
-    """本机 - 手机的时钟偏差（秒），正数 = 本机偏快。"""
-    result = subprocess.run(
-        [resolve_adb(), "-s", device, "shell", "echo", "$EPOCHREALTIME"],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        **no_window_kwargs(),
-    )
-    result.check_returncode()
-    phone_epoch = float(result.stdout.strip())
-    return time.time() - phone_epoch
+def phone_offset_from_exchange(t0: float, t1: float, phone_epoch: float) -> tuple[float, float]:
+    """用一次 adb 交换计算时钟偏差。
+
+    手机时间戳打在命令执行时，本机若在回包之后才取样，会把整段回程算成
+    「手机慢了」，放行因此整段偏晚。取往返中点抵消这段延迟。
+    返回 (offset_seconds, rtt_seconds)，offset 为正 = 本机偏快。
+    """
+    return (t0 + t1) / 2.0 - phone_epoch, t1 - t0
+
+
+def measure_phone_offset(device: str, timeout: int = 2, samples: int = 3) -> float:
+    """本机 - 手机的时钟偏差（秒），正数 = 本机偏快。多次取样取中位数。"""
+    offsets = []
+    last_error = None
+    for _ in range(samples):
+        t0 = time.time()
+        try:
+            result = subprocess.run(
+                [resolve_adb(), "-s", device, "shell", "echo", "$EPOCHREALTIME"],
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                **no_window_kwargs(),
+            )
+            t1 = time.time()
+            result.check_returncode()
+            phone_epoch = float(result.stdout.strip())
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            last_error = exc
+            continue
+        offset, _rtt = phone_offset_from_exchange(t0, t1, phone_epoch)
+        offsets.append(offset)
+    if not offsets:
+        raise RuntimeError(f"手机时钟读取失败：{last_error}")
+    return statistics.median(offsets)
 
 
 def measure_time_sync(device: str | None = None) -> dict:

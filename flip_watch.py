@@ -510,6 +510,8 @@ def _watch_fixed_button(
             time.sleep(0.002)
             continue
         if armed is not None and not armed.is_set():
+            # 未放行时只把旧帧抽掉。让出 2 毫秒，避免跳转前空转占满一核。
+            time.sleep(0.002)
             continue
         crop = _sku_search_crop(frame, focus_point, screen_size, cv2)
         if crop is None:

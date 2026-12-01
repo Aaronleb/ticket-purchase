@@ -8,7 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 SHANGHAI = timezone(timedelta(hours=8))
 COARSE_REMAINING_SECONDS = 0.25
-FINAL_SLEEP_SECONDS = 0.005
+# 最后一段用 1ms 切片。一次睡完剩余时间，系统经常多睡几毫秒到十几毫秒。
+FINAL_SLEEP_SECONDS = 0.001
 
 
 class SaleTimeError(ValueError):

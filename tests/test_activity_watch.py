@@ -72,6 +72,7 @@ def test_watcher_started_and_displayed_are_separate():
     )
 
     assert watcher.wait_any_started(("NcovSkuActivity",), 0.01) == "NcovSkuActivity"
+    assert watcher.seen_started("NcovSkuActivity") is True
     assert watcher.wait_any_displayed(("NcovSkuActivity",), 0.01) == ""
 
 

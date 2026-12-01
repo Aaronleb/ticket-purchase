@@ -183,6 +183,73 @@ def test_buy_bar_uses_start_event():
     assert bot._adb_tap.call_count == 1
 
 
+def test_buy_bar_returns_when_template_is_ready(mocker):
+    """票档按钮已经可点时，不必再等 logcat，也不要 dumpsys。"""
+    bot = DamaiBot.__new__(DamaiBot)
+    bot._activity_watch = FakeWatcher()
+    bot._foreground_activity = Mock(side_effect=AssertionError("不应再轮询"))
+    bot._adb_tap = Mock()
+    bot._mark = Mock()
+    ready = __import__("threading").Event()
+
+    def tap(*_args, **_kwargs):
+        ready.set()
+
+    bot._adb_tap.side_effect = tap
+    mocker.patch(
+        "damai_appium.damai_app_v2.time.perf_counter", side_effect=time.perf_counter
+    )
+
+    assert bot._tap_buy_bar_until_next_page((100, 200), ready=ready) == (
+        "NcovSkuActivity"
+    )
+    bot._foreground_activity.assert_not_called()
+
+
+def test_buy_bar_event_clock_is_monotonic(mocker):
+    """过滤 START 必须用 monotonic。Windows 上它和 perf_counter 不是同一只钟。"""
+    recorded = {}
+
+    class Watcher:
+        running = True
+
+        def wait_any_started(self, markers, timeout, since=None):
+            recorded["since"] = since
+            return "NcovSkuActivity"
+
+    bot = DamaiBot.__new__(DamaiBot)
+    bot._activity_watch = Watcher()
+    bot._adb_tap = Mock()
+    bot._mark = Mock()
+    bot._foreground_activity = Mock(side_effect=AssertionError("不应再轮询"))
+    mocker.patch("damai_appium.damai_app_v2.time.monotonic", return_value=10.0)
+    mocker.patch("damai_appium.damai_app_v2.time.perf_counter", return_value=99.0)
+
+    assert bot._tap_buy_bar_until_next_page((100, 200)) == "NcovSkuActivity"
+    assert recorded["since"] == 10.0
+
+
+def test_order_wait_returns_when_submit_template_hits():
+    """确认页按钮可点就返回，不等 Displayed，也不 dumpsys。"""
+    bot = DamaiBot.__new__(DamaiBot)
+    bot._activity_watch = FakeWatcher(started={"DmOrderActivity"})
+    bot._foreground_activity = Mock(side_effect=AssertionError("不应再轮询"))
+    ready = __import__("threading").Event()
+    ready.set()
+    arm = __import__("threading").Event()
+
+    found = bot._wait_any_activity(
+        ("DmOrderActivity",),
+        time.perf_counter() + 1.0,
+        since=time.monotonic(),
+        ready=ready,
+        arm=arm,
+    )
+
+    assert found == "DmOrderActivity"
+    assert arm.is_set()
+
+
 def test_extract_xml_strips_uiautomator_noise():
     raw = (
         "UI hierchary dumped to: /dev/tty\n"

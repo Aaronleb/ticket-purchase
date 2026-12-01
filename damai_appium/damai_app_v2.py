@@ -86,6 +86,10 @@ SKU_CONFIRM_WAIT = 0.4
 PAGE_DRAWN_TIMEOUT = 1.2
 # 手机时钟与服务器时钟偏差超过该值时，放行改用服务器时钟（大麦按钮以服务端开售为准）
 CLOCK_SWITCH_THRESHOLD = 0.15
+# 点击要走过常驻 adb shell 才到屏幕。提前量最多这么多，避免一次抖动把点击发到开售前。
+TAP_LEAD_CAP = 0.020
+# 单次 sleep 经常睡过头。提前这么多醒来，再用短睡眠补到目标。
+WAKE_SLACK_SECONDS = 0.008
 # 提交后只做一次轻量校验，不补点
 SUBMIT_VERIFY_TIMEOUT = 1.0
 
@@ -250,35 +254,28 @@ class DamaiBot:
             watcher.stop()
         self._activity_watch = None
 
-    def _wait_started(self, markers, timeout, since=None):
-        """等任一页面启动；logcat 不可用时退回 20ms dumpsys 轮询。
+    def _wait_started_event(self, markers, timeout, since=None):
+        """只等 logcat 的 START，中间不跑 dumpsys。
 
-        事件等待按 0.3 秒切片，每片用一次 dumpsys 兜底：logcat 万一丢行，
-        最多多等 0.3 秒，而不是整个窗口都白等。
+        dumpsys 大约 40 毫秒，塞在跳转等待里会把已经到达的点击信号往后推。
         """
         watcher = getattr(self, "_activity_watch", None)
-        deadline = time.perf_counter() + max(timeout, 0.0)
-        if watcher and getattr(watcher, "running", True):
-            while time.perf_counter() < deadline:
-                now = time.perf_counter()
-                found = watcher.wait_any_started(
-                    markers, min(0.3, deadline - now), since=since
-                )
-                if found:
-                    return found
-                activity = self._foreground_activity()
-                for marker in markers:
-                    if marker in activity:
-                        return marker
-                if not getattr(watcher, "running", True):
-                    break
-        while time.perf_counter() < deadline:
-            activity = self._foreground_activity()
-            for marker in markers:
-                if marker in activity:
-                    return marker
-            time.sleep(0.02)
+        if (
+            watcher
+            and getattr(watcher, "running", True)
+            and hasattr(watcher, "wait_any_started")
+        ):
+            return watcher.wait_any_started(markers, timeout, since=since) or ""
         return ""
+
+    def _seen_started(self, marker, since=None):
+        watcher = getattr(self, "_activity_watch", None)
+        if not watcher or not getattr(watcher, "running", True):
+            return False
+        seen = getattr(watcher, "seen_started", None)
+        if not callable(seen):
+            return False
+        return bool(seen(marker, since=since))
 
     def _wait_displayed(self, markers, timeout, since=None):
         """等任一页面首帧；logcat 不可用时返回空串，由调用方走 dumpsys。"""
@@ -412,34 +409,78 @@ class DamaiBot:
         self._adb_tap(*point)
         print(f"已点击底栏坐标 {point}")
 
-    def _wait_any_activity(self, markers, deadline, since=None):
+    def _wait_any_activity(
+        self, markers, deadline, since=None, ready=None, arm=None
+    ):
         """等任一页面首帧；事件感知可用时不再每 20ms 跑一次 dumpsys。
 
         事件按 0.4 秒切片，每片用一次 dumpsys 兜底：正常路径由事件立即
         唤醒，只有 logcat 丢行时才会走兜底，最多多等 0.4 秒。
+
+        ready 置位表示下一页按钮模板已经可点，立刻返回，不再等 Displayed。
+        arm 在看到 START 时就放行模板匹配，让识别和页面绘制重叠。
+        since 必须是 time.monotonic()：logcat 事件用的是这只时钟。
+        Windows 上 perf_counter 和 monotonic 不是同一只钟，混用会把
+        事件全部滤掉，跳转就退化成每 0.4 秒一次 dumpsys。
         """
         watcher = getattr(self, "_activity_watch", None)
+        overlap = ready is not None or arm is not None
         if watcher and getattr(watcher, "running", True):
+            # 有模板并行时把切片缩短，好让按钮命中不必干等这一片结束。
+            # dumpsys 仍按 0.4 秒一次，不能跟着短切片走，否则每 20 毫秒卡一次。
+            slice_s = 0.02 if overlap else 0.4
+            next_dump = time.perf_counter() + (0.4 if overlap else 0.0)
             while True:
                 now = time.perf_counter()
                 if now >= deadline:
                     return ""
-                found = watcher.wait_any_displayed(
-                    markers, min(0.4, deadline - now), since=since
-                )
+                if ready is not None and ready.is_set():
+                    if arm is not None:
+                        arm.set()
+                    return markers[0]
+                if arm is not None and not arm.is_set():
+                    for marker in markers:
+                        if self._seen_started(marker, since=since):
+                            arm.set()
+                            break
+                budget = min(slice_s, deadline - now)
+                if overlap:
+                    budget = min(budget, max(next_dump - now, 0.0))
+                started = time.perf_counter()
+                found = watcher.wait_any_displayed(markers, budget, since=since)
                 if found:
+                    if arm is not None:
+                        arm.set()
                     return found
-                # 0.4 秒一次 dumpsys 兜底：logcat 丢行时最多多等 0.4 秒
-                activity = self._foreground_activity()
-                for marker in markers:
-                    if marker in activity:
-                        return marker
+                if ready is not None and ready.is_set():
+                    if arm is not None:
+                        arm.set()
+                    return markers[0]
+                # 假的 watcher 会立刻返回，把这一片补睡满，避免空转。
+                leftover = budget - (time.perf_counter() - started)
+                if leftover > 0:
+                    time.sleep(leftover)
+                now = time.perf_counter()
+                if now >= next_dump:
+                    activity = self._foreground_activity()
+                    for marker in markers:
+                        if marker in activity:
+                            if arm is not None:
+                                arm.set()
+                            return marker
+                    next_dump = now + 0.4
                 if not getattr(watcher, "running", True):
                     break
         while time.perf_counter() < deadline:
+            if ready is not None and ready.is_set():
+                if arm is not None:
+                    arm.set()
+                return markers[0]
             activity = self._foreground_activity()
             for marker in markers:
                 if marker in activity:
+                    if arm is not None:
+                        arm.set()
                     return marker
             time.sleep(0.02)
         return ""
@@ -933,7 +974,47 @@ class DamaiBot:
 
     # ---------- 主流程 ----------
     def _wait_for_sale(self):
-        return wait_for_sale_time(self.config.sell_start_time)
+        return wait_for_sale_time(self._release_target().isoformat())
+
+    def _arm_tap_lead(self):
+        """量一次常驻 shell 的最小往返，把一半当成点击单程提前量。"""
+        if getattr(self, "_tap_lead_seconds", None) is not None:
+            return
+        self._tap_lead_seconds = 0.0
+        try:
+            if not self._adb_session:
+                from adb_session import AdbShellSession
+
+                self._adb_session = AdbShellSession(self.config.device_name)
+            rtt = self._adb_session.measure_rtt()
+        except Exception as exc:  # noqa: BLE001 - 量不到就准点发，不阻断
+            print(f"点击延迟测量失败（{exc}），按准点发送")
+            session = getattr(self, "_adb_session", None)
+            if session:
+                try:
+                    session.close()
+                except Exception:
+                    pass
+            self._adb_session = None
+            return
+        if not rtt or rtt <= 0:
+            print("点击延迟测量没有成功样本，按准点发送")
+            return
+        lead = min(rtt / 2.0, TAP_LEAD_CAP)
+        self._tap_lead_seconds = lead
+        print(
+            f"点击单程 {lead * 1000:.1f} 毫秒"
+            f"（往返最小 {rtt * 1000:.1f} 毫秒），放行提前等量"
+        )
+
+    def _release_target(self):
+        """开售时刻减去点击单程，让点击落到开售点，而不是开售之后。"""
+        self._arm_tap_lead()
+        target = parse_sale_time(self.config.sell_start_time)
+        lead = float(getattr(self, "_tap_lead_seconds", 0.0) or 0.0)
+        if lead <= 0:
+            return target
+        return target - timedelta(seconds=lead)
 
     def _align_clock_with_phone(self):
         """把放行目标对齐到真实开售时钟：服务器优先，手机兜底。
@@ -1015,13 +1096,19 @@ class DamaiBot:
     FLIP_POST_SALE_TIMEOUT = 15.0
 
     @staticmethod
-    def _wait_until_target(target, attempts=3):
-        """等到目标墙上时间；补睡几次防止系统 sleep 提前返回。"""
+    def _wait_until_target(target, attempts=8):
+        """等到目标墙上时间。
+
+        一次睡完剩余时间经常多睡几毫秒。先睡到目标前一小段，再用短睡眠补齐。
+        """
         for _ in range(attempts):
             remaining = (target - datetime.now(SHANGHAI)).total_seconds()
             if remaining <= 0:
                 return
-            time.sleep(remaining)
+            if remaining > WAKE_SLACK_SECONDS:
+                time.sleep(remaining - WAKE_SLACK_SECONDS)
+            else:
+                time.sleep(remaining)
 
     def _wait_for_sale_with_flip_watch(self):
         """只在 Scrcpy 画面确认底栏翻转后放行：模板命中，或开售后稳定翻转时补采。"""
@@ -1031,6 +1118,8 @@ class DamaiBot:
             raise SaleTimeError("抢购时间已过，未执行购买")
         if remaining > self.FLIP_WATCH_FROM:
             time.sleep(remaining - self.FLIP_WATCH_FROM)
+        # 长睡之后再量点击延迟，避免开抢前半小时的样本。
+        target = self._release_target()
 
         width, height = self._adb_size()
         try:
@@ -1123,8 +1212,9 @@ class DamaiBot:
             return
         race.stop.set()
         thread = race.thread
+        # 点击不要等线程退出。上一轮这里固定 join 50 毫秒，按钮已经可点还要再空等。
         if thread is not threading.current_thread() and thread.is_alive():
-            thread.join(0.05)
+            thread.join(0)
 
     def _start_button_watch(self, kind, point, timeout, armed=None):
         """后台盯票档「确定」或确认页「立即提交」。没有视频流时返回 None。"""
@@ -1231,11 +1321,25 @@ class DamaiBot:
             self._mark("票档页兜底点击")
         return hit
 
-    def _tap_buy_bar_until_next_page(self, point):
+    def _note_page_flip(self, attempts, tap_at, how="翻页"):
+        elapsed_ms = (time.perf_counter() - tap_at) * 1000
+        if attempts > 1:
+            print(
+                f"底栏点击 {attempts} 次后{how}"
+                f"（末次点击后 {elapsed_ms:.0f} 毫秒）"
+            )
+        else:
+            print(f"底栏点击后 {elapsed_ms:.0f} 毫秒{how}")
+
+    def _tap_buy_bar_until_next_page(self, point, ready=None, arm=None):
         """正面确认可购买后点击底栏，直到离开详情页。
 
         重试覆盖点击后页面未响应；若仍误入“已预约”等页面，先退回详情页。
         返回翻页后的 Activity 名。
+
+        ready 是票档「确定」模板的命中事件：点击之后才放行匹配（arm），
+        按钮已经出现就返回，不必再等 logcat 的 START。arm 在点击后置位，
+        避免把详情页底栏认成「确定」。
         """
         deadline = time.perf_counter() + BUY_RETRY_TIMEOUT
         attempts = 0
@@ -1243,7 +1347,12 @@ class DamaiBot:
         while time.perf_counter() < deadline:
             attempts += 1
             tap_at = time.perf_counter()
+            # logcat 事件时间戳是 monotonic。这里若用 perf_counter，
+            # Windows 上两只钟不一致，START 会被全部滤掉。
+            event_since = time.monotonic()
             self._adb_tap(*point)
+            if arm is not None:
+                arm.set()
             if attempts == 1:
                 print(f"已点击底栏坐标 {point}")
                 self._mark("点击底栏完成")
@@ -1253,32 +1362,41 @@ class DamaiBot:
                 BUY_FIRST_WAIT if attempts == 1 else BUY_RETRY_WAIT
             )
             empty_seen = False
+            watcher = getattr(self, "_activity_watch", None)
+            watcher_up = bool(watcher and getattr(watcher, "running", True))
+            # 有 logcat 时 0.3 秒才 dumpsys 一次；没有时保持原来的 20 毫秒轮询。
+            dump_gap = 0.3 if watcher_up else 0.02
+            next_dump = time.perf_counter() + (dump_gap if watcher_up else 0.0)
             while True:
-                # 先等 logcat 的 START 事件；不再每 20ms 跑一次 dumpsys
-                remaining = max(wait_until - time.perf_counter(), 0.0)
-                found = self._wait_started(targets, remaining, since=tap_at)
+                if ready is not None and ready.is_set():
+                    if self._seen_started("DmOrderActivity", since=event_since):
+                        self._note_page_flip(attempts, tap_at)
+                        return "DmOrderActivity"
+                    self._note_page_flip(attempts, tap_at, how="翻页（票档按钮已可点）")
+                    return "NcovSkuActivity"
+                now = time.perf_counter()
+                if now >= wait_until:
+                    break
+                remaining = wait_until - now
+                budget = min(0.02, remaining, max(next_dump - now, 0.0))
+                started = time.perf_counter()
+                found = self._wait_started_event(
+                    targets, budget, since=event_since
+                )
                 if found:
-                    elapsed_ms = (time.perf_counter() - tap_at) * 1000
-                    if attempts > 1:
-                        print(
-                            f"底栏点击 {attempts} 次后翻页"
-                            f"（末次点击后 {elapsed_ms:.0f} 毫秒）"
-                        )
-                    else:
-                        print(f"底栏点击后 {elapsed_ms:.0f} 毫秒翻页")
+                    self._note_page_flip(attempts, tap_at)
                     return found
-                # 事件没来：只做一次 dumpsys 兜底，避免 logcat 丢行误判
+                leftover = budget - (time.perf_counter() - started)
+                if leftover > 0:
+                    time.sleep(leftover)
+                if time.perf_counter() < next_dump:
+                    continue
+                # 这一小段没有 START：才 dumpsys 一次，避免跳转中途被卡住
                 activity = self._foreground_activity()
+                next_dump = time.perf_counter() + dump_gap
                 for marker in targets:
                     if marker in activity:
-                        elapsed_ms = (time.perf_counter() - tap_at) * 1000
-                        if attempts > 1:
-                            print(
-                                f"底栏点击 {attempts} 次后翻页"
-                                f"（末次点击后 {elapsed_ms:.0f} 毫秒）"
-                            )
-                        else:
-                            print(f"底栏点击后 {elapsed_ms:.0f} 毫秒翻页")
+                        self._note_page_flip(attempts, tap_at)
                         return marker
                 if not activity:
                     # 页面切换瞬间 topResumedActivity 可能为空：
@@ -1366,34 +1484,55 @@ class DamaiBot:
         # 翻转感知刚在详情页命中底栏按钮，这里不再 dump 一次，放行后直接发点击。
         submit_race = None
         submit_armed = None
-        marker = self._tap_buy_bar_until_next_page(self._buy_bar_point())
-        if "NcovSkuActivity" in marker:
-            point = self._resolve_point(self.config.confirm_point, CONFIRM_POINT_RATIO)
-            # 页面跳转期间就开始认「确定」。视频里按钮可点就点，不等 Displayed
-            # 打点之后再冷启动匹配；没有视频流时仍是先等首帧、再匹配。
+        confirm_point = self._resolve_point(
+            self.config.confirm_point, CONFIRM_POINT_RATIO
+        )
+        # 点击前先把票档「确定」的匹配线程拉起来，但先不放行。
+        # 底栏一点下去就放行，跳转的那几百毫秒里已经在认按钮。
+        sku_armed = None
+        sku_race = None
+        if getattr(self, "_flip_stream", None) is not None:
+            sku_armed = threading.Event()
             sku_race = self._start_button_watch(
-                "sku", point, PAGE_DRAWN_TIMEOUT + SKU_CONFIRM_WAIT
+                "sku",
+                confirm_point,
+                BUY_RETRY_TIMEOUT + PAGE_DRAWN_TIMEOUT + SKU_CONFIRM_WAIT,
+                armed=sku_armed,
             )
+        marker = self._tap_buy_bar_until_next_page(
+            self._buy_bar_point(),
+            ready=None if sku_race is None else sku_race.hit,
+            arm=sku_armed,
+        )
+        if "NcovSkuActivity" not in marker and sku_race is not None:
+            self._stop_button_watch()
+            sku_race = None
+        if "NcovSkuActivity" in marker:
+            point = confirm_point
             if sku_race is None:
                 self._wait_drawn("NcovSkuActivity", "票档页")
                 self._mark("票档页可点")
                 self._wait_sku_confirm_ready(point)
             else:
+                if sku_armed is not None and not sku_armed.is_set():
+                    sku_armed.set()
                 self._wait_button_race(
                     sku_race, "NcovSkuActivity", "票档页", SKU_CONFIRM_WAIT, "sku"
                 )
-            confirm_tap_at = time.perf_counter()
-            self._adb_tap(*point)
-            print(f"点击“确定” {point}")
-            self._mark("点击确定")
-            # 确认页模板在跳转过程中把帧抽干；等确认页出现后再允许命中，
-            # 避免把票档页的「确定」认成「立即提交」。
+            # 确认页模板在跳转过程中把帧抽干；看到订单页 START 才允许命中，
+            # 避免把票档页的「确定」认成「立即提交」。命中后不再等 Displayed。
             submit_point = self._resolve_point(
                 self.config.submit_point, SUBMIT_POINT_RATIO
             )
             submit_settle = getattr(
                 self.config, "submit_settle_seconds", SUBMIT_SETTLE_SECONDS
             )
+            event_since = time.monotonic()
+            self._adb_tap(*point)
+            print(f"点击“确定” {point}")
+            self._mark("点击确定")
+            # 先把点击发出去，再拉模板线程。线程启动若撞上 cv2 导入，
+            # 也只占用页面跳转的时间，不再推迟这一下。
             submit_armed = threading.Event()
             submit_race = None
             if (
@@ -1407,10 +1546,14 @@ class DamaiBot:
                     2.0 + PAGE_DRAWN_TIMEOUT + max(submit_settle, 0.0),
                     armed=submit_armed,
                 )
+            order_ready = None if submit_race is None else submit_race.hit
+            order_arm = submit_armed if submit_race is not None else None
             # 预约模式：确定首次 + 补点一次，不做 OCR 自动选票档。
             marker = self._wait_any_activity(
                 ("DmOrderActivity",), time.perf_counter() + 2.0,
-                since=confirm_tap_at,
+                since=event_since,
+                ready=order_ready,
+                arm=order_arm,
             )
             if not marker:
                 activity = self._foreground_activity()
@@ -1418,19 +1561,23 @@ class DamaiBot:
                     marker = "DmOrderActivity"
                 elif "NcovSkuActivity" in activity:
                     # 只有还停在票档页才补点；确认页或页面切换中绝不能再点。
-                    retry_at = time.perf_counter()
+                    retry_since = time.monotonic()
                     self._adb_tap(*point)
                     print(f"票档页仍在，补点“确定” {point}")
                     self._mark("补点确定")
                     marker = self._wait_any_activity(
                         ("DmOrderActivity",), time.perf_counter() + 1.0,
-                        since=retry_at,
+                        since=retry_since,
+                        ready=order_ready,
+                        arm=order_arm,
                     )
                 else:
                     # 页面切换中（topResumedActivity 为空或未知）：只等，不点击
                     marker = self._wait_any_activity(
                         ("DmOrderActivity",), time.perf_counter() + 0.8,
-                        since=confirm_tap_at,
+                        since=event_since,
+                        ready=order_ready,
+                        arm=order_arm,
                     )
             if not marker:
                 self._stop_button_watch()

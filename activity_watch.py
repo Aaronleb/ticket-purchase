@@ -194,11 +194,18 @@ class ActivityWatcher:
 
     def seen_displayed(self, marker: str, since=None) -> bool:
         """不等待，只查事件里是否已经有该页首帧。"""
+        return self._seen(("displayed",), marker, since)
+
+    def seen_started(self, marker: str, since=None) -> bool:
+        """不等待，只查事件里是否已经有该页 START。"""
+        return self._seen(("started",), marker, since)
+
+    def _seen(self, kinds, marker: str, since=None) -> bool:
         with self._cond:
             for ts, kind, name, _raw in reversed(self._events):
                 if since is not None and ts < since:
                     break
-                if kind == "displayed" and marker in name:
+                if kind in kinds and marker in name:
                     return True
         return False
 

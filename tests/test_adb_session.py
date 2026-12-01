@@ -92,6 +92,17 @@ def make_session(mocker, shell):
     ), ShellTransport
 
 
+def test_measure_rtt_returns_fastest_sample(mocker):
+    shell = FakeShell()
+    session, _ = make_session(mocker, shell)
+
+    rtt = session.measure_rtt(samples=3, timeout=1.0)
+
+    assert rtt is not None and rtt > 0
+    assert shell.commands[-3:] == ["echo 1", "echo 1", "echo 1"]
+    shell.kill()
+
+
 def test_run_returns_output(mocker):
     shell = FakeShell(script=[("input tap", ["ok-line"])])
     session, _ = make_session(mocker, shell)

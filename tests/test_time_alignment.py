@@ -56,6 +56,49 @@ def test_align_clock_prefers_server_when_phone_offset_diverges(mocker):
     assert bot._clock_source == "服务器时钟"
 
 
+def test_phone_offset_uses_round_trip_midpoint():
+    """回包之后才看本机时间，会把回程算成手机变慢。中点应把这段消掉。"""
+    offset, rtt = time_sync.phone_offset_from_exchange(999.98, 1000.02, 1000.0)
+
+    assert offset == pytest.approx(0.0)
+    assert rtt == pytest.approx(0.04)
+
+
+def test_measure_phone_offset_returns_median_of_samples(mocker):
+    mocker.patch.object(time_sync, "resolve_adb", return_value="adb")
+    class Completed:
+        returncode = 0
+        stdout = "1000.0\n"
+
+        @staticmethod
+        def check_returncode():
+            return None
+
+    mocker.patch.object(time_sync.subprocess, "run", return_value=Completed())
+    mocker.patch.object(
+        time_sync,
+        "phone_offset_from_exchange",
+        side_effect=[(0.030, 0.040), (0.010, 0.020), (0.020, 0.030)],
+    )
+
+    assert time_sync.measure_phone_offset("device") == pytest.approx(0.020)
+
+
+def test_arm_tap_lead_uses_half_of_fastest_rtt_and_caps():
+    bot = make_bot()
+    bot._adb_session = SimpleNamespace(measure_rtt=lambda: 0.024, close=lambda: None)
+
+    bot._arm_tap_lead()
+
+    assert bot._tap_lead_seconds == pytest.approx(0.012)
+
+    bot._tap_lead_seconds = None
+    bot._adb_session.measure_rtt = lambda: 0.200
+    bot._arm_tap_lead()
+
+    assert bot._tap_lead_seconds == pytest.approx(app_v2.TAP_LEAD_CAP)
+
+
 def test_align_clock_falls_back_to_ntp_when_phone_fails(mocker):
     bot = make_bot()
     mocker.patch.object(

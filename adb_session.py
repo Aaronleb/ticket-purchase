@@ -119,6 +119,26 @@ class AdbShellSession:
         if t is not None:
             t.close()
 
+    def measure_rtt(self, samples: int = 4, timeout: float = 0.4) -> float | None:
+        """测量常驻 shell 往返的最小值（秒）。
+
+        用最小样本而不是中位数：放行提前量如果估大了，开售前的点击会被
+        大麦丢掉，接着还要空等翻页。估小了只是晚几毫秒。
+        """
+        delays = []
+        for _ in range(samples):
+            try:
+                self._ensure()
+                marker = self._marker()
+                started = time.monotonic()
+                self._transact(f"echo 1\necho {marker}\n".encode(), timeout)
+                delays.append(time.monotonic() - started)
+            except (AdbSessionError, TimeoutError, OSError, ValueError):
+                self.close()
+        if not delays:
+            return None
+        return min(delays)
+
     def run(self, args, timeout: float = 10.0, replay: bool = True) -> str:
         """在设备 shell 里执行命令，返回 stdout 文本。
 

@@ -149,10 +149,35 @@ def test_template_hit_early_waits_for_sale_time(frozen, mocker):
     assert factory.call_args.kwargs["focus_point"] == (793, 2617)
     assert factory.call_args.kwargs["screen_size"] == (1220, 2712)
     assert factory.call_args.kwargs["template_dir"] == "/calibrated-templates"
-    assert frozen.sleep.call_args_list == [mocker.call(1.0), mocker.call(0.26)]
+    assert frozen.sleep.call_args_list == [mocker.call(1.0), mocker.call(0.252)]
     bot._ocr.assert_not_called()
     u2.assert_not_called()
     bot._wait_for_sale.assert_not_called()
+
+
+def test_tap_lead_releases_before_sale_time(frozen, mocker):
+    """提前量只挪放行时刻，模板提前命中时仍等到这个时刻再点。"""
+    lead = timedelta(seconds=0.020)
+    bot = make_bot(
+        [
+            TARGET - timedelta(seconds=2),
+            TARGET - timedelta(seconds=0.26),
+            TARGET - timedelta(seconds=0.26),
+            TARGET - timedelta(seconds=0.26),
+            TARGET - lead + timedelta(milliseconds=1),
+            TARGET - lead + timedelta(milliseconds=1),
+        ]
+    )
+    bot._tap_lead_seconds = 0.020
+    mocker.patch(
+        "flip_watch.make_scrcpy_watcher", return_value=("Scrcpy 模板", Mock(return_value=True))
+    )
+
+    release = bot._wait_for_sale_with_flip_watch()
+
+    assert release.target_time == TARGET - lead
+    assert release.released_at == TARGET - lead + timedelta(milliseconds=1)
+    assert frozen.sleep.call_args_list[1] == mocker.call(0.232)
 
 
 def test_template_timeout_stops_without_ocr_or_blind_timer(frozen, mocker):
