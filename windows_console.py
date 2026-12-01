@@ -116,6 +116,7 @@ def run_native_console(application) -> None:
         DockStyle,
         Form,
         FormBorderStyle,
+        FormStartPosition,
         Label,
         MessageBox,
         MessageBoxButtons,
@@ -134,7 +135,7 @@ def run_native_console(application) -> None:
     form.Font = font
     form.ClientSize = Size(1080, 720)
     form.MinimumSize = Size(960, 680)
-    form.StartPosition = 1  # CenterScreen
+    form.StartPosition = FormStartPosition.CenterScreen
     form.FormBorderStyle = FormBorderStyle.Sizable
 
     split = SplitContainer()

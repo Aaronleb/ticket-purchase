@@ -13,6 +13,7 @@ on:
       - ".github/workflows/build-windows-android.yml"
       - "packaging/**"
       - "desktop_app.py"
+      - "windows_console.py"
       - "app.py"
       - "appium_service.py"
       - "process_manager.py"
