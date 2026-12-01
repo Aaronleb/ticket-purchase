@@ -104,7 +104,7 @@ def run_native_console(application, *, start=True) -> None:
 
     clr.AddReference("System.Windows.Forms")
     clr.AddReference("System.Drawing")
-    from System import DateTime
+    from System import DateTime, Decimal
     from System.Drawing import Color, Font, Point, Size
     from System.Windows.Forms import (
         AnchorStyles,
@@ -196,9 +196,19 @@ def run_native_console(application, *, start=True) -> None:
     count_box = NumericUpDown()
     count_box.Location = Point(440, 120)
     count_box.Width = 80
-    count_box.Minimum = 1
-    count_box.Maximum = 6
-    count_box.Value = 1
+    # Python.NET 3 不会把 int 隐式转成 Decimal。
+    count_box.Minimum = Decimal(1)
+    count_box.Maximum = Decimal(6)
+
+    def set_ticket_count(value):
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            number = 1
+        number = min(6, max(1, number))
+        count_box.Value = Decimal(number)
+
+    set_ticket_count(1)
     left.Controls.Add(count_label)
     left.Controls.Add(count_box)
 
@@ -330,10 +340,7 @@ def run_native_console(application, *, start=True) -> None:
         server_box.Text = config.get("server_url") or "http://127.0.0.1:4723"
         device_box.Text = config.get("device_name") or ""
         version_box.Text = config.get("platform_version") or ""
-        try:
-            count_box.Value = int(config.get("ticket_count") or 1)
-        except (TypeError, ValueError):
-            count_box.Value = 1
+        set_ticket_count(config.get("ticket_count") or 1)
         price_box.Text = config.get("price") or ""
         commit_box.Checked = bool(config.get("if_commit_order"))
         fast_box.Checked = config.get("fast_mode") is not False
