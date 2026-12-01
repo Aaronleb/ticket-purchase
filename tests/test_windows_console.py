@@ -29,6 +29,18 @@ def test_format_timing_lists_stages():
     assert "票档页" in text
 
 
+def test_config_layout_fits_a_small_laptop():
+    """1366×768 扣掉边框后，配置区大约 700×620，坐标和保存按钮仍在卡片内。"""
+    hidden = windows_console.layout_config_positions(700, 620, server_visible=False)
+    shown = windows_console.layout_config_positions(700, 620, server_visible=True)
+    for spots in (hidden, shown):
+        assert spots["fits"] is True
+        for key in ("buy_well", "confirm_well", "submit_well", "save_button", "calibrate_button", "negative_button"):
+            _x, y, _w, h = spots[key]
+            assert y + h <= 620
+        assert spots["buy_well"][1] < spots["save_button"][1]
+
+
 def test_format_check_report_marks_failures():
     text = windows_console.format_check_report(
         {

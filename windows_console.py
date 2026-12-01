@@ -96,6 +96,64 @@ def sale_time_text(value) -> str:
     return text
 
 
+def layout_config_positions(card_width: int, card_height: int, server_visible: bool) -> dict:
+    """配置卡片的控件坐标。小屏笔记本也要把坐标和保存按钮留在卡片里。"""
+    pad = 24
+    inner = max(240, card_width - pad * 2)
+    gap = 12
+    field_h = 36
+    label_h = 18
+    col = max(72, (inner - gap * 2) // 3)
+    xs = (pad, pad + col + gap, pad + (col + gap) * 2)
+    positions = {}
+    y = 18
+    positions["heading"] = (pad, y)
+    y = 52
+    if server_visible:
+        positions["server_label"] = (pad, y)
+        y += label_h + 4
+        positions["server_well"] = (pad, y, inner, field_h)
+        y += field_h + 12
+    positions["device_label"] = (xs[0], y)
+    positions["version_label"] = (xs[1], y)
+    positions["count_label"] = (xs[2], y)
+    y += label_h + 4
+    positions["device_well"] = (xs[0], y, col, field_h)
+    positions["version_well"] = (xs[1], y, col, field_h)
+    positions["count_well"] = (xs[2], y, col, field_h)
+    y += field_h + 10
+    positions["price_label"] = (xs[0], y)
+    positions["total_caption"] = (xs[1], y)
+    positions["time_label"] = (xs[2], y)
+    y += label_h + 4
+    positions["price_well"] = (xs[0], y, col, field_h)
+    positions["total_well"] = (xs[1], y, col, field_h)
+    positions["time_well"] = (xs[2], y, col, field_h)
+    y += field_h + 12
+    positions["option_bar"] = (pad, y, inner, 40)
+    y += 40 + 12
+    positions["point_caption"] = (pad, y)
+    y += 20
+    positions["buy_label"] = (xs[0], y)
+    positions["confirm_label"] = (xs[1], y)
+    positions["submit_label"] = (xs[2], y)
+    y += label_h + 4
+    positions["buy_well"] = (xs[0], y, col, field_h)
+    positions["confirm_well"] = (xs[1], y, col, field_h)
+    positions["submit_well"] = (xs[2], y, col, field_h)
+    y += field_h + 10
+    positions["save_button"] = (xs[0], y, col, 36)
+    positions["calibrate_button"] = (xs[1], y, col, 36)
+    positions["negative_button"] = (xs[2], y, col, 36)
+    y += 36
+    positions["content_bottom"] = y
+    hint_top = max(y + 16, card_height - 48)
+    positions["hint_line"] = (pad, hint_top, inner, 1)
+    positions["hint_label"] = (pad, hint_top + 8, inner, 28)
+    positions["fits"] = y + 8 <= card_height - 8
+    return positions
+
+
 def run_native_console(application, *, start=True) -> dict | None:
     from process_utils import unblock_downloaded_binaries
 
@@ -203,21 +261,31 @@ def run_native_console(application, *, start=True) -> dict | None:
     form.Font = font
     form.BackColor = PAPER
     form.ForeColor = INK
-    form.ClientSize = Size(1180, 820)
-    form.MinimumSize = Size(1080, 760)
+    # 1366×768 扣掉任务栏后工作区大约高 728。外框再占约 40，客户区按 660 才能整窗落进去。
+    client_w, client_h = 1240, 660
+    try:
+        from System.Windows.Forms import Screen
+
+        area = Screen.PrimaryScreen.WorkingArea
+        client_w = min(1240, max(1024, int(area.Width) - 48))
+        client_h = min(700, max(620, int(area.Height) - 68))
+    except Exception:
+        pass
+    form.ClientSize = Size(client_w, client_h)
+    form.MinimumSize = Size(1024, 640)
     form.StartPosition = FormStartPosition.CenterScreen
     form.FormBorderStyle = FormBorderStyle.Sizable
 
     split = SplitContainer()
-    # 先给出足够的宽度再设分隔条。默认宽度大约 150，直接写 740 会抛异常。
-    split.Size = Size(1160, 780)
-    split.SplitterDistance = 740
-    split.SplitterWidth = 16
+    # 先给出足够的宽度再设分隔条。默认宽度大约 150，直接写固定值会抛异常。
+    split.Size = Size(max(1000, client_w - 20), max(620, client_h - 20))
+    split.SplitterWidth = 12
     split.BackColor = PAPER
     split.BorderStyle = NO_BORDER
     split.Dock = DockStyle.Fill
     split.Panel1MinSize = 560
-    split.Panel2MinSize = 360
+    split.Panel2MinSize = 320
+    split.SplitterDistance = max(560, split.Width - 340)
     form.Controls.Add(split)
     left = split.Panel1
     right = split.Panel2
@@ -274,6 +342,7 @@ def run_native_console(application, *, start=True) -> dict | None:
     server_label = add_label(config_card, "Appium 服务地址", color=MUTED)
     server_well, server_box = add_well(config_card)
     device_caption = add_label(config_card, "连接", color=SOFT)
+    device_caption.Visible = False
     device_label = add_label(config_card, "设备名", color=MUTED)
     version_label = add_label(config_card, "Android 版本", color=MUTED)
     count_label = add_label(config_card, "购票数量", color=MUTED)
@@ -318,6 +387,7 @@ def run_native_console(application, *, start=True) -> dict | None:
     count_well.Controls.Add(count_box)
 
     ticket_caption = add_label(config_card, "票档", color=SOFT)
+    ticket_caption.Visible = False
     price_label = add_label(config_card, "票档单价", color=MUTED)
     price_well, price_box = add_well(config_card)
     total_caption = add_label(config_card, "预计总价", color=MUTED)
@@ -445,23 +515,22 @@ def run_native_console(application, *, start=True) -> dict | None:
     log_empty = add_label(log_card, "日志会写在这里", color=NIGHT_MUTED, back=NIGHT)
 
     layout_guard = {"busy": False}
-    field_h = 44
 
-    def place_well(well, box, x, y, width):
+    def place_well(well, box, x, y, width, height):
         well.Visible = True
         well.Location = Point(x, y)
-        well.Size = Size(width, field_h)
-        box.Location = Point(12, 10)
-        box.Width = max(24, width - 24)
-        clip_round(well, 12)
+        well.Size = Size(width, height)
+        box.Location = Point(10, max(6, (height - 22) // 2))
+        box.Width = max(24, width - 20)
+        clip_round(well, 10)
 
-    def place_host(well, control, x, y, width, inset_x, inset_y, control_h):
+    def place_host(well, control, x, y, width, height, inset_x, inset_y, control_h):
         well.Visible = True
         well.Location = Point(x, y)
-        well.Size = Size(width, field_h)
+        well.Size = Size(width, height)
         control.Location = Point(inset_x, inset_y)
         control.Size = Size(max(40, width - inset_x * 2), control_h)
-        clip_round(well, 12)
+        clip_round(well, 10)
 
     def round_button(button):
         kind = button_kinds.get(button)
@@ -477,114 +546,81 @@ def run_native_console(application, *, start=True) -> dict | None:
             return
         layout_guard["busy"] = True
         try:
-            margin = 16
+            margin = 12
             card_w = width - margin * 2
             card_h = height - margin * 2
-            pad = 32
-            inner = card_w - pad * 2
-            gap = 14
-            footer = 72
-
-            def content_bottom(push):
-                cursor = 78
-                if server_box.Visible:
-                    cursor += 22 + field_h + 18
-                cursor += 24 + 22 + field_h + 16
-                cursor += 22 + field_h
-                cursor += 28 + push
-                cursor += 24 + 22 + field_h + 16
-                cursor += 22 + field_h + 16 + 48
-                cursor += 28 + push
-                cursor += 26 + 22 + field_h + 22 + 40
-                return cursor
-
-            room = card_h - footer - 16 - content_bottom(0)
-            push = 0 if room <= 0 else min(28, room // 2)
             config_card.Location = Point(margin, margin)
             config_card.Size = Size(card_w, card_h)
-            y = 28
-            heading.Location = Point(pad, y)
-            y = 78
+            spots = layout_config_positions(card_w, card_h, bool(server_box.Visible))
+
+            def put_label(label, key):
+                x, y = spots[key]
+                label.Location = Point(x, y)
+
+            def put_well(well, box, key):
+                x, y, w, h = spots[key]
+                place_well(well, box, x, y, w, h)
+
+            def put_host(well, control, key, inset_x, inset_y, control_h):
+                x, y, w, h = spots[key]
+                place_host(well, control, x, y, w, h, inset_x, inset_y, control_h)
+
+            put_label(heading, "heading")
+            server_label.Visible = bool(server_box.Visible)
+            server_well.Visible = bool(server_box.Visible)
             if server_box.Visible:
-                server_label.Visible = True
-                server_well.Visible = True
-                server_label.Location = Point(pad, y)
-                y += 22
-                place_well(server_well, server_box, pad, y, inner)
-                y += field_h + 18
-            else:
-                server_label.Visible = False
-                server_well.Visible = False
-            half = max(120, (inner - gap) // 2)
-            right_x = pad + half + gap
-            device_caption.Location = Point(pad, y)
-            y += 24
-            device_label.Location = Point(pad, y)
-            y += 22
-            place_host(device_well, device_box, pad, y, inner, 10, 8, 28)
-            y += field_h + 16
-            version_label.Location = Point(pad, y)
-            count_label.Location = Point(right_x, y)
-            y += 22
-            place_well(version_well, version_box, pad, y, half)
-            place_host(count_well, count_box, right_x, y, half, 8, 8, 28)
-            y += field_h + 28 + push
-            ticket_caption.Location = Point(pad, y)
-            y += 24
-            price_label.Location = Point(pad, y)
-            total_caption.Location = Point(right_x, y)
-            y += 22
-            place_well(price_well, price_box, pad, y, half)
-            total_well.Location = Point(right_x, y)
-            total_well.Size = Size(half, field_h)
-            total_label.Location = Point(14, 12)
-            clip_round(total_well, 12)
-            y += field_h + 16
-            time_label.Location = Point(pad, y)
-            y += 22
-            place_host(time_well, time_box, pad, y, inner, 10, 6, 32)
-            y += field_h + 16
-            option_bar.Location = Point(pad, y)
-            option_bar.Size = Size(inner, 48)
-            commit_box.Location = Point(16, 14)
-            fast_box.Location = Point(168, 14)
-            clip_round(option_bar, 14)
-            y += 48 + 28 + push
-            point_caption.Location = Point(pad, y)
-            y += 26
-            col = max(96, (inner - gap * 2) // 3)
-            buy_x = pad
-            confirm_x = pad + col + gap
-            submit_x = pad + (col + gap) * 2
-            buy_label.Location = Point(buy_x, y)
-            confirm_label.Location = Point(confirm_x, y)
-            submit_label.Location = Point(submit_x, y)
-            y += 22
-            place_well(buy_well, buy_box, buy_x, y, col)
-            place_well(confirm_well, confirm_box, confirm_x, y, col)
-            place_well(submit_well, submit_box, submit_x, y, col)
-            y += field_h + 22
-            button_w = max(96, (inner - gap * 2) // 3)
-            save_button.Location = Point(pad, y)
-            save_button.Size = Size(button_w, 40)
-            calibrate_button.Location = Point(pad + button_w + gap, y)
-            calibrate_button.Size = Size(button_w, 40)
-            negative_button.Location = Point(pad + (button_w + gap) * 2, y)
-            negative_button.Size = Size(button_w, 40)
-            for button in (save_button, calibrate_button, negative_button):
+                put_label(server_label, "server_label")
+                put_well(server_well, server_box, "server_well")
+            put_label(device_label, "device_label")
+            put_label(version_label, "version_label")
+            put_label(count_label, "count_label")
+            put_host(device_well, device_box, "device_well", 8, 6, 24)
+            put_well(version_well, version_box, "version_well")
+            put_host(count_well, count_box, "count_well", 8, 4, 24)
+            put_label(price_label, "price_label")
+            put_label(total_caption, "total_caption")
+            put_label(time_label, "time_label")
+            put_well(price_well, price_box, "price_well")
+            tx, ty, tw, th = spots["total_well"]
+            total_well.Location = Point(tx, ty)
+            total_well.Size = Size(tw, th)
+            total_label.Location = Point(12, 8)
+            clip_round(total_well, 10)
+            put_host(time_well, time_box, "time_well", 8, 4, 28)
+            ox, oy, ow, oh = spots["option_bar"]
+            option_bar.Location = Point(ox, oy)
+            option_bar.Size = Size(ow, oh)
+            commit_box.Location = Point(14, 10)
+            fast_box.Location = Point(max(150, ow // 2), 10)
+            clip_round(option_bar, 12)
+            put_label(point_caption, "point_caption")
+            put_label(buy_label, "buy_label")
+            put_label(confirm_label, "confirm_label")
+            put_label(submit_label, "submit_label")
+            put_well(buy_well, buy_box, "buy_well")
+            put_well(confirm_well, confirm_box, "confirm_well")
+            put_well(submit_well, submit_box, "submit_well")
+            for button, key in (
+                (save_button, "save_button"),
+                (calibrate_button, "calibrate_button"),
+                (negative_button, "negative_button"),
+            ):
+                x, y, w, h = spots[key]
+                button.Location = Point(x, y)
+                button.Size = Size(w, h)
                 round_button(button)
-            if y + 52 > card_h - footer:
-                hint_line.Location = Point(pad, y + 52)
-                hint_label.Location = Point(pad, y + 66)
-                config_card.AutoScroll = True
-                config_card.AutoScrollMinSize = Size(0, y + 120)
-            else:
+            hx, hy, hw, hh = spots["hint_line"]
+            hint_line.Location = Point(hx, hy)
+            hint_line.Size = Size(hw, hh)
+            lx, ly, lw, lh = spots["hint_label"]
+            hint_label.Location = Point(lx, ly)
+            hint_label.Size = Size(lw, lh)
+            if spots["fits"]:
                 config_card.AutoScroll = False
-                hint_line.Location = Point(pad, card_h - footer)
-                hint_label.Location = Point(pad, card_h - footer + 14)
-            hint_label.Size = Size(inner, 40)
-            hint_line.Size = Size(inner, 1)
-            clip_round(config_card, 22)
+            else:
+                config_card.AutoScroll = True
+                config_card.AutoScrollMinSize = Size(0, spots["content_bottom"] + 72)
+            clip_round(config_card, 18)
         finally:
             layout_guard["busy"] = False
 
@@ -642,7 +678,7 @@ def run_native_console(application, *, start=True) -> dict | None:
             action_card.Size = Size(card_w, y)
             clip_round(action_card, 22)
             log_top = margin + y + 12
-            log_h = max(150, height - log_top - margin)
+            log_h = max(72, height - log_top - margin)
             log_card.Location = Point(margin, log_top)
             log_card.Size = Size(card_w, log_h)
             log_head.Location = Point(0, 0)
