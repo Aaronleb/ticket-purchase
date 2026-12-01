@@ -547,7 +547,7 @@ def run_native_console(application, *, start=True) -> dict | None:
             option_bar.Location = Point(pad, y)
             option_bar.Size = Size(inner, 48)
             commit_box.Location = Point(16, 14)
-            fast_box.Location = Point(half + 16, 14)
+            fast_box.Location = Point(168, 14)
             clip_round(option_bar, 14)
             y += 48 + 28 + push
             point_caption.Location = Point(pad, y)
