@@ -1157,8 +1157,8 @@ class DamaiBot:
             # 大麦在开售时刻前会忽略底栏点击，此时点下去只是白点一次，
             # 还会让“是否翻页”的等待窗口白白吃掉几百毫秒，所以等到点再点。
             print(
-                f"模板命中但比开售时刻早 {remaining:.3f} 秒："
-                "等到开售时刻再点（开售前的点击会被大麦忽略）"
+                f"模板命中但比放行时刻早 {remaining:.3f} 秒："
+                "等到放行时刻再点（开售前的点击会被大麦忽略）"
             )
             self._wait_until_target(target)
             released_at = datetime.now(SHANGHAI)
