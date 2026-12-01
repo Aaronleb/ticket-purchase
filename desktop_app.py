@@ -17,6 +17,91 @@ from appium_service import AppiumService
 
 APP_VERSION = "1.1.0"
 IS_WINDOWS = os.name == "nt"
+DEFAULT_WINDOW_WIDTH = 1200
+DEFAULT_WINDOW_HEIGHT = 820
+DEFAULT_WINDOW_MIN_SIZE = (960, 680)
+WINDOW_STATE_NAME = "window.json"
+
+
+def window_title() -> str:
+    return f"大麦安卓抢票 {APP_VERSION}"
+
+
+def window_state_path(data_root: Path | None = None) -> Path:
+    return (data_root or default_data_root()) / WINDOW_STATE_NAME
+
+
+def load_window_geometry(data_root: Path | None = None) -> dict[str, int | None]:
+    defaults: dict[str, int | None] = {
+        "width": DEFAULT_WINDOW_WIDTH,
+        "height": DEFAULT_WINDOW_HEIGHT,
+        "x": None,
+        "y": None,
+    }
+    path = window_state_path(data_root)
+    if not path.is_file():
+        return defaults
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        logging.warning("窗口尺寸文件无效，使用默认值：%s", path)
+        return defaults
+    width = payload.get("width", DEFAULT_WINDOW_WIDTH)
+    height = payload.get("height", DEFAULT_WINDOW_HEIGHT)
+    try:
+        width = max(DEFAULT_WINDOW_MIN_SIZE[0], int(width))
+        height = max(DEFAULT_WINDOW_MIN_SIZE[1], int(height))
+    except (TypeError, ValueError):
+        width, height = DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT
+    x = payload.get("x")
+    y = payload.get("y")
+    try:
+        x = None if x is None else int(x)
+        y = None if y is None else int(y)
+    except (TypeError, ValueError):
+        x = y = None
+    return {"width": width, "height": height, "x": x, "y": y}
+
+
+def save_window_geometry(window, data_root: Path | None = None) -> None:
+    try:
+        width = int(getattr(window, "width"))
+        height = int(getattr(window, "height"))
+    except (TypeError, ValueError, AttributeError):
+        return
+    if width < DEFAULT_WINDOW_MIN_SIZE[0] or height < DEFAULT_WINDOW_MIN_SIZE[1]:
+        return
+    payload: dict[str, int] = {"width": width, "height": height}
+    try:
+        x = getattr(window, "x", None)
+        y = getattr(window, "y", None)
+        if x is not None and y is not None:
+            payload["x"] = int(x)
+            payload["y"] = int(y)
+    except (TypeError, ValueError):
+        pass
+    path = window_state_path(data_root)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def resolve_app_icon() -> Path | None:
+    names = ("app.ico", "app.png")
+    roots: list[Path] = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            roots.append(Path(meipass) / "resources")
+        exe_dir = Path(sys.executable).resolve().parent
+        roots.extend([exe_dir / "resources", exe_dir / "_internal" / "resources"])
+    else:
+        roots.append(Path(__file__).resolve().parent / "resources")
+    for root in roots:
+        for name in names:
+            candidate = root / name
+            if candidate.is_file():
+                return candidate
+    return None
 
 
 def default_resource_root() -> Path:
@@ -302,7 +387,13 @@ def configure_bundled_webview(webview_module, resource_root: Path | None = None)
     return str(runtime)
 
 
-def run_console(server, url: str, show_window: bool, webview_module=None) -> None:
+def run_console(
+    server,
+    url: str,
+    show_window: bool,
+    webview_module=None,
+    data_root: Path | None = None,
+) -> None:
     server_thread = None
     window = None
     stopping = False
@@ -332,13 +423,19 @@ def run_console(server, url: str, show_window: bool, webview_module=None) -> Non
         if webview_module is None:
             import webview as webview_module
         configure_bundled_webview(webview_module)
-        window = webview_module.create_window(
-            "大麦安卓抢票",
-            url,
-            width=1200,
-            height=820,
-            min_size=(960, 680),
-        )
+        geometry = load_window_geometry(data_root)
+        window_kwargs: dict = {
+            "width": geometry["width"],
+            "height": geometry["height"],
+            "min_size": DEFAULT_WINDOW_MIN_SIZE,
+        }
+        if geometry["x"] is not None and geometry["y"] is not None:
+            window_kwargs["x"] = geometry["x"]
+            window_kwargs["y"] = geometry["y"]
+        icon = resolve_app_icon()
+        if icon is not None:
+            window_kwargs["icon"] = str(icon)
+        window = webview_module.create_window(window_title(), url, **window_kwargs)
         install_window_close_guard(window)
         if not stopping:
             logging.info("正在显示应用窗口")
@@ -352,6 +449,11 @@ def run_console(server, url: str, show_window: bool, webview_module=None) -> Non
         logging.exception("应用窗口运行失败")
         raise
     finally:
+        if window is not None:
+            try:
+                save_window_geometry(window, data_root)
+            except OSError:
+                logging.exception("保存窗口尺寸失败")
         if show_window:
             logging.info("正在停止控制台服务")
             server.shutdown()
@@ -433,7 +535,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.info("控制台地址：%s", url)
     print(f"大麦安卓控制台：{url}", flush=True)
     try:
-        run_console(server, url, show_window=not args.no_window)
+        run_console(server, url, show_window=not args.no_window, data_root=data_root)
     finally:
         logging.info("正在停止抢票任务")
         server.application.manager.shutdown()

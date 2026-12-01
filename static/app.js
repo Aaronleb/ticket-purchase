@@ -38,7 +38,84 @@ function toast(message, error = false) {
   toastTimer = setTimeout(() => element.classList.remove("visible"), 3200);
 }
 
+function pad2(value) {
+  return String(value).padStart(2, "0");
+}
+
+function beijingNowParts() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date());
+  const map = Object.fromEntries(parts.filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
+  return {
+    date: `${map.year}-${map.month}-${map.day}`,
+    hour: map.hour,
+    minute: map.minute,
+    second: map.second,
+  };
+}
+
+function shiftBeijingDate(dateText, days) {
+  const [year, month, day] = dateText.split("-").map(Number);
+  const utc = Date.UTC(year, month - 1, day) + days * 86400000;
+  const shifted = new Date(utc);
+  return `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`;
+}
+
+function syncSellStartTime() {
+  const date = $("#android-sell-date").value;
+  const clock = $("#android-sell-clock").value;
+  if (!date || !clock) {
+    $("#android-sell-start-time").value = "";
+    return;
+  }
+  const normalized = clock.length === 5 ? `${clock}:00` : clock;
+  $("#android-sell-start-time").value = `${date}T${normalized}`;
+}
+
+function setSellStartTime(value) {
+  const match = String(value || "").match(/^(\d{4}-\d{2}-\d{2})[T\s](\d{2}):(\d{2})(?::(\d{2}))?/);
+  const fallback = beijingNowParts();
+  $("#android-sell-date").value = match ? match[1] : fallback.date;
+  const hour = match ? match[2] : "20";
+  const minute = match ? match[3] : "00";
+  const second = match ? (match[4] || "00") : "00";
+  $("#android-sell-clock").value = `${hour}:${minute}:${second}`;
+  syncSellStartTime();
+}
+
+function applySaleQuick(action) {
+  if (action === "today") {
+    $("#android-sell-date").value = beijingNowParts().date;
+  } else if (action === "tomorrow") {
+    $("#android-sell-date").value = shiftBeijingDate(beijingNowParts().date, 1);
+  } else if (/^\d{2}:\d{2}:\d{2}$/.test(action)) {
+    $("#android-sell-clock").value = action;
+  }
+  syncSellStartTime();
+}
+
+function initSaleTimePicker() {
+  ["android-sell-date", "android-sell-clock"].forEach((id) => {
+    $(`#${id}`).addEventListener("change", syncSellStartTime);
+    $(`#${id}`).addEventListener("input", syncSellStartTime);
+  });
+  document.querySelectorAll("[data-sale-quick]").forEach((button) => {
+    button.addEventListener("click", () => applySaleQuick(button.dataset.saleQuick));
+  });
+  if (!$("#android-sell-clock").value) $("#android-sell-clock").value = "20:00:00";
+  syncSellStartTime();
+}
+
 function readAndroidConfig() {
+  syncSellStartTime();
   return {
     ...currentAndroidConfig,
     server_url: $("#android-server-url").value.trim(),
@@ -78,7 +155,7 @@ function fillAndroidConfig(config) {
   $("#android-platform-version").value = config.platform_version || "";
   $("#android-ticket-count").value = config.ticket_count ?? 1;
   $("#android-price").value = config.price || "";
-  $("#android-sell-start-time").value = config.sell_start_time ? config.sell_start_time.slice(0, 19) : "";
+  setSellStartTime(config.sell_start_time ? config.sell_start_time.slice(0, 19) : "");
   $("#android-if-commit").checked = Boolean(config.if_commit_order);
   $("#android-fast-mode").checked = config.fast_mode !== false;
   $("#android-confirm-point").value = config.confirm_point || "";
@@ -176,95 +253,105 @@ function replaceLogs(entries) {
   entries.forEach(appendLog);
 }
 
-function renderAndroidChecks(report) {
-  const container = $("#android-check-results");
-  container.replaceChildren();
-  const summary = document.createElement("strong");
-  summary.className = report.ok ? "check-summary passed" : "check-summary";
-  summary.textContent = report.ok ? "环境检查全部通过" : "请先处理以下检查项";
-  container.append(summary);
-  const list = document.createElement("ul");
-  for (const check of report.checks) {
-    const item = document.createElement("li");
-    item.className = check.ok ? "passed" : "failed";
-    const label = document.createElement("span");
-    label.textContent = check.label;
-    const message = document.createElement("small");
-    message.textContent = check.message;
-    item.append(label, message);
-    list.append(item);
-  }
-  container.append(list);
-  container.hidden = false;
+function openResultDialog(title, eyebrow, buildBody) {
+  $("#result-title").textContent = title;
+  $("#result-eyebrow").textContent = eyebrow || "RESULT";
+  const body = $("#result-body");
+  body.replaceChildren();
+  buildBody(body);
+  $("#result-dialog").showModal();
 }
 
-function renderDiagnostics(container, report) {
-  container.replaceChildren();
-  const summary = document.createElement("strong");
-  summary.className = `diagnostic-summary level-${report.level || (report.ok ? "pass" : "fail")}`;
-  summary.textContent = report.summary || (report.ok ? "检查通过" : "发现问题");
-  container.append(summary);
-  const list = document.createElement("ul");
-  list.className = "diagnostic-list";
-  for (const metric of report.metrics || []) {
-    const item = document.createElement("li");
-    item.className = `diagnostic-item level-${metric.level || "info"}`;
-    const head = document.createElement("div");
-    head.className = "diagnostic-head";
-    const label = document.createElement("strong");
-    label.textContent = metric.label;
-    const value = document.createElement("span");
-    value.className = "diagnostic-value";
-    value.textContent = metric.value;
-    head.append(label, value);
-    const message = document.createElement("small");
-    message.textContent = `${metric.target ? `目标 ${metric.target} · ` : ""}${metric.message || ""}`;
-    item.append(head, message);
-    list.append(item);
-  }
-  container.append(list);
-  if (report.advice && report.advice.length) {
-    const advice = document.createElement("div");
-    advice.className = "diagnostic-advice";
-    const title = document.createElement("strong");
-    title.textContent = "建议";
-    advice.append(title);
-    const items = document.createElement("ul");
-    for (const text of report.advice) {
+function closeResultDialog() {
+  const dialog = $("#result-dialog");
+  if (dialog.open) dialog.close();
+}
+
+function renderAndroidChecks(report) {
+  openResultDialog(report.ok ? "环境检查通过" : "环境检查未通过", "ANDROID CHECK", (container) => {
+    const summary = document.createElement("strong");
+    summary.className = report.ok ? "check-summary passed" : "check-summary";
+    summary.textContent = report.ok ? "环境检查全部通过" : "请先处理以下检查项";
+    container.append(summary);
+    const list = document.createElement("ul");
+    list.className = "check-list";
+    for (const check of report.checks) {
       const item = document.createElement("li");
-      item.textContent = text;
-      items.append(item);
+      item.className = check.ok ? "passed" : "failed";
+      const label = document.createElement("span");
+      label.textContent = check.label;
+      const message = document.createElement("small");
+      message.textContent = check.message;
+      item.append(label, message);
+      list.append(item);
     }
-    advice.append(items);
-    container.append(advice);
-  }
-  container.hidden = false;
+    container.append(list);
+  });
+}
+
+function renderDiagnostics(title, report) {
+  openResultDialog(title, "DIAGNOSTICS", (container) => {
+    const summary = document.createElement("strong");
+    summary.className = `diagnostic-summary level-${report.level || (report.ok ? "pass" : "fail")}`;
+    summary.textContent = report.summary || (report.ok ? "检查通过" : "发现问题");
+    container.append(summary);
+    const list = document.createElement("ul");
+    list.className = "diagnostic-list";
+    for (const metric of report.metrics || []) {
+      const item = document.createElement("li");
+      item.className = `diagnostic-item level-${metric.level || "info"}`;
+      const head = document.createElement("div");
+      head.className = "diagnostic-head";
+      const label = document.createElement("strong");
+      label.textContent = metric.label;
+      const value = document.createElement("span");
+      value.className = "diagnostic-value";
+      value.textContent = metric.value;
+      head.append(label, value);
+      const message = document.createElement("small");
+      message.textContent = `${metric.target ? `目标 ${metric.target} · ` : ""}${metric.message || ""}`;
+      item.append(head, message);
+      list.append(item);
+    }
+    container.append(list);
+    if (report.advice && report.advice.length) {
+      const advice = document.createElement("div");
+      advice.className = "diagnostic-advice";
+      const adviceTitle = document.createElement("strong");
+      adviceTitle.textContent = "建议";
+      advice.append(adviceTitle);
+      const items = document.createElement("ul");
+      for (const text of report.advice) {
+        const item = document.createElement("li");
+        item.textContent = text;
+        items.append(item);
+      }
+      advice.append(items);
+      container.append(advice);
+    }
+  });
 }
 
 async function runAndroidDiagnostic(kind) {
   const network = kind === "network";
   const button = $(network ? "#android-network-test" : "#android-performance-test");
-  const hint = $(network ? "#android-network-hint" : "#android-performance-hint");
-  const results = $(network ? "#android-network-results" : "#android-performance-results");
   const path = network ? "/api/android/network-test" : "/api/android/performance-test";
   const label = button.textContent;
-  const defaultHint = hint.textContent;
   button.disabled = true;
   button.textContent = network ? "网络测试中…" : "性能测试中…";
-  hint.textContent = network ? "正在 ping detail/mtop 并读取 Wi-Fi 状态（约 5~15 秒）…" : "正在读取内存、温度、帧率与进程状态（约 5~15 秒）…";
   try {
     const report = await api(path, { method: "POST", body: JSON.stringify(readAndroidConfig()) });
-    renderDiagnostics(results, report);
-    hint.textContent = report.summary;
-    toast(report.summary, report.ok === false);
+    renderDiagnostics(network ? "网络测试结果" : "设备性能测试结果", report);
   } catch (error) {
-    results.hidden = true;
-    hint.textContent = error.message;
-    toast(error.message, true);
+    openResultDialog(network ? "网络测试失败" : "性能测试失败", "ERROR", (container) => {
+      const message = document.createElement("p");
+      message.className = "result-error";
+      message.textContent = error.message;
+      container.append(message);
+    });
   } finally {
     button.disabled = activePhases.has(currentStatus.phase);
     button.textContent = label;
-    if (!hint.textContent) hint.textContent = defaultHint;
   }
 }
 
@@ -272,29 +359,34 @@ $("#android-network-test").addEventListener("click", () => runAndroidDiagnostic(
 $("#android-performance-test").addEventListener("click", () => runAndroidDiagnostic("performance"));
 
 function renderPrewarmResults(data) {
-  const container = $("#android-prewarm-results");
-  container.hidden = false;
-  container.textContent = "";
-  const summary = document.createElement("p");
-  summary.textContent = data.message || (data.ok ? "票档页预热完成" : "票档页预热失败");
-  container.appendChild(summary);
-  for (const run of data.runs || []) {
-    const line = document.createElement("p");
-    line.textContent = run.ok
-      ? `第 ${run.run} 次：打开票档页 ${run.open_ms} ms`
-      : `第 ${run.run} 次：未进入票档页（${run.activity || "未知"}）`;
-    container.appendChild(line);
-  }
+  openResultDialog(data.ok ? "票档页预热完成" : "票档页预热失败", "PREWARM", (container) => {
+    const summary = document.createElement("strong");
+    summary.className = data.ok ? "check-summary passed" : "check-summary";
+    summary.textContent = data.message || (data.ok ? "票档页预热完成" : "票档页预热失败");
+    container.append(summary);
+    const list = document.createElement("ul");
+    list.className = "check-list";
+    for (const run of data.runs || []) {
+      const item = document.createElement("li");
+      item.className = run.ok ? "passed" : "failed";
+      const label = document.createElement("span");
+      label.textContent = `第 ${run.run} 次`;
+      const message = document.createElement("small");
+      message.textContent = run.ok
+        ? `打开票档页 ${run.open_ms} ms`
+        : `未进入票档页（${run.activity || "未知"}）`;
+      item.append(label, message);
+      list.append(item);
+    }
+    container.append(list);
+  });
 }
 
 $("#android-prewarm").addEventListener("click", async () => {
   const button = $("#android-prewarm");
   const label = button.textContent;
-  const container = $("#android-prewarm-results");
   button.disabled = true;
   button.textContent = "预热中…";
-  container.hidden = false;
-  container.textContent = "正在预热：打开并返回票档页 2 次，不会点确定或下单…";
   try {
     const config = readAndroidConfig();
     if (!config.device_name) throw new Error("请先填写设备名");
@@ -303,10 +395,13 @@ $("#android-prewarm").addEventListener("click", async () => {
       body: JSON.stringify(config),
     });
     renderPrewarmResults(data);
-    toast(data.ok ? "票档页预热完成" : data.message || "票档页预热失败", !data.ok);
   } catch (error) {
-    container.textContent = error.message;
-    toast(error.message, true);
+    openResultDialog("票档页预热失败", "ERROR", (container) => {
+      const message = document.createElement("p");
+      message.className = "result-error";
+      message.textContent = error.message;
+      container.append(message);
+    });
   } finally {
     button.disabled = activePhases.has(currentStatus.phase);
     button.textContent = label;
@@ -432,22 +527,45 @@ $("#android-refresh-devices").addEventListener("click", refreshAndroidDevices);
 
 async function checkTimeSync() {
   const button = $("#android-time-sync");
-  const hint = $("#android-time-sync-hint");
+  const label = button.textContent;
   button.disabled = true;
-  hint.textContent = "正在对时（读取手机时钟与服务器时间）…";
+  button.textContent = "对时中…";
   const format = (ms) => `${ms >= 0 ? "+" : ""}${ms.toFixed(1)} 毫秒`;
   try {
     const result = await api("/api/android/time-sync");
     const parts = [];
     if (result.phone_offset_ms !== null) parts.push(`本机与手机偏差 ${format(result.phone_offset_ms)}`);
     if (result.server_offset_ms !== null) parts.push(`本机与阿里服务器偏差 ${format(result.server_offset_ms)}`);
-    hint.textContent = parts.length ? `${parts.join("；")}。抢票放行已自动对齐手机时钟。` : "对时失败：手机与服务器都不可达。";
-    toast("对时完成");
+    const ok = parts.length > 0;
+    openResultDialog(ok ? "对时完成" : "对时失败", "TIME SYNC", (container) => {
+      const summary = document.createElement("strong");
+      summary.className = ok ? "check-summary passed" : "check-summary";
+      summary.textContent = ok ? "抢票放行已自动对齐手机时钟" : "手机与服务器都不可达";
+      container.append(summary);
+      if (parts.length) {
+        const list = document.createElement("ul");
+        list.className = "check-list";
+        for (const text of parts) {
+          const item = document.createElement("li");
+          item.className = "passed";
+          const labelNode = document.createElement("span");
+          labelNode.textContent = text;
+          item.append(labelNode);
+          list.append(item);
+        }
+        container.append(list);
+      }
+    });
   } catch (error) {
-    hint.textContent = error.message;
-    toast(error.message, true);
+    openResultDialog("对时失败", "ERROR", (container) => {
+      const message = document.createElement("p");
+      message.className = "result-error";
+      message.textContent = error.message;
+      container.append(message);
+    });
   } finally {
     button.disabled = false;
+    button.textContent = label;
   }
 }
 $("#android-time-sync").addEventListener("click", checkTimeSync);
@@ -558,9 +676,13 @@ $("#check-button").addEventListener("click", async () => {
     fillAndroidConfig(config);
     const report = await api("/api/android/check", { method: "POST" });
     renderAndroidChecks(report);
-    toast(report.ok ? "安卓环境检查全部通过" : "安卓环境检查未通过，请查看检查项", !report.ok);
   } catch (error) {
-    toast(error.message, true);
+    openResultDialog("环境检查失败", "ERROR", (container) => {
+      const message = document.createElement("p");
+      message.className = "result-error";
+      message.textContent = error.message;
+      container.append(message);
+    });
   } finally {
     button.disabled = activePhases.has(currentStatus.phase);
     button.textContent = "检查安卓环境";
@@ -568,9 +690,8 @@ $("#check-button").addEventListener("click", async () => {
 });
 
 $("#clear-logs").addEventListener("click", () => replaceLogs([]));
-$("#help-button").addEventListener("click", () => $("#help-dialog").showModal());
-$("#help-close").addEventListener("click", () => $("#help-dialog").close());
-$("#help-done").addEventListener("click", () => $("#help-dialog").close());
+$("#result-close").addEventListener("click", closeResultDialog);
+$("#result-done").addEventListener("click", closeResultDialog);
 
 function connectEvents() {
   const events = new EventSource("/api/events");
@@ -601,7 +722,16 @@ async function initializeAndroid() {
   await refreshAndroidDevices();
 }
 
+function applyDesktopShell() {
+  const ua = navigator.userAgent || "";
+  const inWebView = Boolean(window.pywebview) || /Edg\//.test(ua) && !window.chrome?.runtime;
+  const onWindows = /Windows/i.test(ua);
+  if (inWebView || onWindows) document.documentElement.classList.add("desktop-app");
+}
+
 async function initialize() {
+  applyDesktopShell();
+  initSaleTimePicker();
   try {
     const [status, logs] = await Promise.all([api("/api/status"), api("/api/logs")]);
     updateStatus(status);

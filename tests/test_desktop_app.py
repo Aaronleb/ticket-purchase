@@ -172,13 +172,24 @@ class DesktopAppTests(unittest.TestCase):
     def test_window_mode_displays_console_and_stops_server_on_close(self):
         server = MagicMock()
         window = MagicMock()
+        window.width = 1280
+        window.height = 800
+        window.x = 40
+        window.y = 60
         webview = ModuleType("webview")
         webview.create_window = MagicMock(return_value=window)
         webview.start = MagicMock()
-        with patch("desktop_app.signal.signal"), patch("desktop_app.install_native_quit_handler") as quit_handler, patch("desktop_app.install_window_close_guard") as close_guard:
-            desktop_app.run_console(server, "http://127.0.0.1:8765", True, webview)
+        data_root = self.root / "window-data"
+        with patch("desktop_app.signal.signal"), patch("desktop_app.install_native_quit_handler") as quit_handler, patch("desktop_app.install_window_close_guard") as close_guard, patch("desktop_app.resolve_app_icon", return_value=None):
+            desktop_app.run_console(
+                server,
+                "http://127.0.0.1:8765",
+                True,
+                webview,
+                data_root=data_root,
+            )
         webview.create_window.assert_called_once_with(
-            "大麦安卓抢票",
+            desktop_app.window_title(),
             "http://127.0.0.1:8765",
             width=1200,
             height=820,
@@ -192,6 +203,24 @@ class DesktopAppTests(unittest.TestCase):
             webview.start.assert_called_once_with(quit_handler, (window,))
         server.serve_forever.assert_called_once_with()
         server.shutdown.assert_called_once_with()
+        saved = json.loads((data_root / "window.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["width"], 1280)
+        self.assertEqual(saved["height"], 800)
+        self.assertEqual(saved["x"], 40)
+        self.assertEqual(saved["y"], 60)
+
+    def test_load_window_geometry_reads_saved_state(self):
+        data_root = self.root / "geometry"
+        data_root.mkdir()
+        (data_root / "window.json").write_text(
+            json.dumps({"width": 1400, "height": 900, "x": 12, "y": 34}),
+            encoding="utf-8",
+        )
+        geometry = desktop_app.load_window_geometry(data_root)
+        self.assertEqual(geometry["width"], 1400)
+        self.assertEqual(geometry["height"], 900)
+        self.assertEqual(geometry["x"], 12)
+        self.assertEqual(geometry["y"], 34)
 
     def test_window_start_failure_stops_server(self):
         server = MagicMock()

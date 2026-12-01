@@ -227,6 +227,7 @@ Write-Step "Assemble portable directory"
 Copy-Item -LiteralPath $runtime -Destination (Join-Path $appDir "runtime") -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "THIRD_PARTY_NOTICES.md") -Destination $appDir -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot "windows-android\使用说明.txt") -Destination $appDir -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot "windows-android\create_shortcut.ps1") -Destination $appDir -Force
 
 # PyInstaller 会整目录带 resources/，这里再兜底清掉开发机可能留下的模板/配置
 $bundledResources = Join-Path $appDir "_internal\resources"

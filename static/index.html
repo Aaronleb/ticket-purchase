@@ -10,46 +10,16 @@
 </head>
 <body>
   <div class="page-noise" aria-hidden="true"></div>
-  <header class="topbar">
-    <a class="brand" href="/" aria-label="大麦抢票控制台首页">
-      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span><strong>大麦</strong><small>TICKET CONTROL</small></span>
-    </a>
-    <div class="topbar-actions">
-      <button id="help-button" class="help-button" type="button" aria-haspopup="dialog" aria-controls="help-dialog"><span aria-hidden="true">?</span>使用说明</button>
-      <div class="local-badge"><span class="live-dot"></span>本机控制台 <code>127.0.0.1</code></div>
-    </div>
-  </header>
 
   <main>
-    <section class="hero reveal">
-      <div class="hero-copy">
-        <p class="eyebrow">READY FOR THE OPENING</p>
-        <h1>开票之前，<br><em>准备就绪。</em></h1>
-        <p class="hero-description">在手机大麦 App 里完成登录和预约，这个页面只负责配置设备、检查环境并到点启动。</p>
-      </div>
-      <div class="launch-panel">
-        <div class="status-line">
-          <span id="status-dot" class="status-dot"></span>
-          <div><small>当前状态</small><strong id="status-text">正在连接</strong></div>
-        </div>
-        <p id="status-message">正在读取本机服务状态…</p>
-        <div class="launch-actions">
-          <button id="start-button" class="button button-primary button-large" type="button">
-            <span id="start-label">开始安卓抢票</span><span aria-hidden="true">↗</span>
-          </button>
-          <button id="stop-button" class="button button-stop button-large" type="button" hidden>停止任务</button>
-        </div>
-        <p class="truth-note">进程结束不等于购票成功，请以在大麦生成的订单为准。</p>
-      </div>
-      <span class="hero-index" aria-hidden="true">01</span>
-    </section>
-
     <div class="workspace">
       <form id="android-config-form" class="card config-card reveal reveal-delay-1">
         <div class="card-heading">
           <div><p class="section-number">01 / DEVICE</p><h2>安卓配置</h2></div>
-          <span class="card-tag">ANDROID · APPIUM</span>
+          <div class="header-toggles">
+            <label class="header-toggle danger-toggle" title="关闭时停在订单确认页"><input id="android-if-commit" type="checkbox"><span class="toggle"></span><span>自动提交</span></label>
+            <label class="header-toggle" title="按坐标点击，失败即停"><input id="android-fast-mode" type="checkbox"><span class="toggle"></span><span>极速模式</span></label>
+          </div>
         </div>
 
         <input id="android-flip-template-dir" type="hidden">
@@ -59,25 +29,28 @@
           <input id="android-server-url" type="url" placeholder="http://127.0.0.1:4723" autocomplete="off" required>
         </label>
 
-        <div class="field-grid">
+        <div class="field-grid field-grid-main">
           <label class="field"><span>设备名 <b>必填</b></span><input id="android-device-name" type="text" list="android-device-list" placeholder="连接手机后自动检测" autocomplete="off" required><datalist id="android-device-list"></datalist></label>
           <label class="field"><span>Android 版本 <b>必填</b></span><input id="android-platform-version" type="text" placeholder="检测设备后自动填写" required></label>
           <label class="field"><span>购票数量 <b>1–6 张</b></span><input id="android-ticket-count" type="number" min="1" max="6" step="1" value="1" required></label>
-          <label class="field"><span>抢购时间 <b>北京时间</b></span><input id="android-sell-start-time" type="datetime-local" step="1" required></label>
-        </div>
-
-        <div class="field-grid">
           <label class="field"><span>票档单价 <b>选填</b></span><input id="android-price" type="text" placeholder="例如：1299" autocomplete="off"></label>
           <label class="field"><span>预计总价</span><input id="android-total" type="text" value="未填单价" readonly tabindex="-1"></label>
+          <div class="field field-sale-time">
+            <span>抢购时间 <b>北京时间</b></span>
+            <input id="android-sell-start-time" type="hidden">
+            <div class="sale-time-picker">
+              <input id="android-sell-date" type="date" required aria-label="抢购日期">
+              <input id="android-sell-clock" type="time" step="1" required aria-label="抢购时刻">
+              <div class="sale-time-quick" role="group" aria-label="快捷设置">
+                <button type="button" data-sale-quick="today" title="今天">今</button>
+                <button type="button" data-sale-quick="tomorrow" title="明天">明</button>
+                <button type="button" data-sale-quick="10:00:00">10:00</button>
+                <button type="button" data-sale-quick="20:00:00">20:00</button>
+              </div>
+            </div>
+          </div>
         </div>
-        <p class="field-hint">预计总价 = 票档单价 × 购票数量，只用于开抢前核对和日志；不会读取按钮上的金额。</p>
-
-        <p id="android-device-hint" class="field-hint">仅支持已预约演出：请先在大麦 App 选好场次、票档和观演人。启动后程序自动等到抢购时间，不需要再次点击。</p>
-
-        <div class="preference-row android-preferences">
-          <label class="toggle-field danger-toggle"><input id="android-if-commit" type="checkbox"><span class="toggle"></span><span><strong>自动提交订单</strong><small>关闭时停在订单确认页，启动前会再次确认</small></span></label>
-          <label class="toggle-field"><input id="android-fast-mode" type="checkbox"><span class="toggle"></span><span><strong>极速模式</strong><small>开售瞬间只按坐标点「确定」「立即提交」，不读页面不拍照；失败直接结束并提示原因</small></span></label>
-        </div>
+        <p id="android-device-hint" class="field-hint sr-hint">仅支持已预约演出：请先在大麦 App 选好场次、票档和观演人。启动后程序自动等到抢购时间，不需要再次点击。</p>
 
         <details class="advanced-block">
           <summary>坐标（选填，留空按屏幕比例自动算）</summary>
@@ -102,64 +75,77 @@
       </form>
 
       <aside class="side-stack">
-        <section class="card operation-card reveal reveal-delay-2">
-          <div class="card-heading compact"><div><p class="section-number">02 / ACCOUNT</p><h2>账号与环境</h2></div></div>
-          <div>
-            <div class="account-status">
-              <div class="account-icon android-account-icon" aria-hidden="true">AD</div>
-              <div><strong id="android-prep-title">手动准备手机</strong><p id="android-runtime-status">请先在手机大麦 App 中登录并完成预约</p></div>
-            </div>
-            <ol class="device-prep">
-              <li id="android-appium-prep">启动 Appium 服务并连接设备</li>
-              <li>在大麦 App 登录，完成场次、票档和观演人预约</li>
-              <li>停在目标详情页，保持 Mac 与手机唤醒并启用系统自动校时</li>
-            </ol>
-            <button id="android-refresh-devices" class="button button-outline button-block" type="button">重新检测设备</button>
-            <button id="android-time-sync" class="button button-outline button-block" type="button">对时检查</button>
-            <p id="android-time-sync-hint" class="operation-hint">测量本机与手机、大麦服务器的时钟偏差，抢票时会自动对齐手机时钟。</p>
-            <button id="android-network-test" class="button button-outline button-block" type="button">网络测试</button>
-            <p id="android-network-hint" class="operation-hint">测试手机到 detail/mtop 的 RTT、抖动、丢包与 Wi-Fi 信号。</p>
-            <div id="android-network-results" class="diagnostics-results" role="status" hidden></div>
-            <button id="android-performance-test" class="button button-outline button-block" type="button">设备性能测试</button>
-            <p id="android-performance-hint" class="operation-hint">读取内存、温度、动画、帧率与大麦进程状态。</p>
-            <div id="android-performance-results" class="diagnostics-results" role="status" hidden></div>
-            <button id="android-prewarm" class="button button-outline button-block" type="button">预热票档页（2 次）</button>
-            <p id="android-prewarm-hint" class="operation-hint">先打开一个非目标演出的详情页（目标详情页留在上一页）再点此按钮；会打开/返回原生票档页 2 次，最后退回上一页，不会点确定或下单。</p>
-            <div id="android-prewarm-results" class="diagnostics-results" role="status" hidden></div>
+        <section class="launch-panel reveal">
+          <div class="status-line">
+            <span id="status-dot" class="status-dot"></span>
+            <div><small>当前状态</small><strong id="status-text">正在连接</strong></div>
           </div>
-          <div class="operation-divider"></div>
-          <button id="check-button" class="button button-outline button-block" type="button">检查安卓环境</button>
-          <p id="check-hint" class="operation-hint">检查 Appium、ADB、设备与大麦 App。</p>
-          <div id="android-check-results" class="android-check-results" role="status" hidden></div>
+          <p id="status-message">正在读取本机服务状态…</p>
+          <div class="launch-actions">
+            <button id="start-button" class="button button-primary button-large" type="button">
+              <span id="start-label">开始安卓抢票</span><span aria-hidden="true">↗</span>
+            </button>
+            <button id="stop-button" class="button button-stop button-large" type="button" hidden>停止任务</button>
+          </div>
+          <p class="truth-note">进程结束不等于购票成功，请以在大麦生成的订单为准。</p>
         </section>
 
-        <section class="mini-card reveal reveal-delay-3">
-          <span class="mini-label">原项目路径</span>
-          <code id="project-root">读取中…</code>
-          <span id="event-connection" class="connection-state">日志连接中</span>
+        <section class="card operation-card reveal reveal-delay-2">
+          <div class="card-heading compact">
+            <div><p class="section-number">02 / ACCOUNT</p><h2>账号与环境</h2></div>
+            <span id="event-connection" class="connection-state compact-connection">日志连接中</span>
+          </div>
+          <div class="account-status">
+            <div class="account-icon android-account-icon" aria-hidden="true">AD</div>
+            <div><strong id="android-prep-title">手动准备手机</strong><p id="android-runtime-status">请先在手机大麦 App 中登录并完成预约</p></div>
+          </div>
+          <ol class="device-prep">
+            <li id="android-appium-prep">启动 Appium 服务并连接设备</li>
+            <li>在大麦 App 登录，完成场次、票档和观演人预约</li>
+            <li>停在目标详情页，保持 Mac 与手机唤醒并启用系统自动校时</li>
+          </ol>
+          <div class="action-grid">
+            <button id="android-refresh-devices" class="button button-outline" type="button">重新检测设备</button>
+            <button id="android-time-sync" class="button button-outline" type="button" title="测量本机与手机、大麦服务器的时钟偏差">对时检查</button>
+            <button id="android-network-test" class="button button-outline" type="button" title="测试手机到 detail/mtop 的 RTT、抖动、丢包与 Wi-Fi 信号">网络测试</button>
+            <button id="android-performance-test" class="button button-outline" type="button" title="读取内存、温度、动画、帧率与大麦进程状态">设备性能测试</button>
+            <button id="android-prewarm" class="button button-outline" type="button" title="先打开非目标演出详情页，再预热票档页 2 次">预热票档页</button>
+            <button id="check-button" class="button button-secondary" type="button" title="检查 Appium、ADB、设备与大麦 App">检查安卓环境</button>
+          </div>
+          <p id="android-time-sync-hint" class="operation-hint sr-hint">测量本机与手机、大麦服务器的时钟偏差，抢票时会自动对齐手机时钟。</p>
+          <p id="android-network-hint" class="operation-hint sr-hint">测试手机到 detail/mtop 的 RTT、抖动、丢包与 Wi-Fi 信号。</p>
+          <p id="android-performance-hint" class="operation-hint sr-hint">读取内存、温度、动画、帧率与大麦进程状态。</p>
+          <p id="android-prewarm-hint" class="operation-hint sr-hint">先打开一个非目标演出的详情页（目标详情页留在上一页）再点此按钮；会打开/返回原生票档页 2 次，最后退回上一页，不会点确定或下单。</p>
+          <p id="check-hint" class="operation-hint sr-hint">检查 Appium、ADB、设备与大麦 App。</p>
+          <div class="mini-meta">
+            <span class="mini-label">原项目路径</span>
+            <code id="project-root">读取中…</code>
+          </div>
         </section>
       </aside>
     </div>
 
-    <section class="card timing-card reveal reveal-delay-3">
-      <div class="card-heading compact">
-        <div><p class="section-number">03 / TIMING</p><h2>购票流程耗时评估</h2></div>
-        <span class="card-tag">LAST RUN</span>
-      </div>
-      <div id="android-timing" class="timing-panel">
-        <p class="timing-empty">完成一次抢票后，这里会显示放行、票档页、确认页和提交的分段耗时。普通模式会额外拆出 OCR 选票档与观演人勾选。参考：普通模式 2.5~4.0 秒，极速模式 1.6~2.4 秒；页面跳转通常占 80% 以上。</p>
-      </div>
-    </section>
+    <div class="bottom-row">
+      <section class="card timing-card reveal reveal-delay-3">
+        <div class="card-heading compact">
+          <div><p class="section-number">03 / TIMING</p><h2>购票流程耗时</h2></div>
+          <span class="card-tag">LAST RUN</span>
+        </div>
+        <div id="android-timing" class="timing-panel">
+          <p class="timing-empty">完成一次抢票后显示分段耗时。参考：普通 2.5~4.0 秒，极速 1.6~2.4 秒。</p>
+        </div>
+      </section>
 
-    <section class="log-section reveal reveal-delay-3">
-      <div class="log-heading">
-        <div><p class="section-number">04 / LIVE OUTPUT</p><h2>实时日志</h2></div>
-        <div class="log-tools"><span><i class="terminal-dot"></i>PROCESS OUTPUT</span><button id="clear-logs" type="button">清空显示</button></div>
-      </div>
-      <div id="logs" class="logs" role="log" aria-live="polite" aria-relevant="additions">
-        <div class="empty-log"><span>›_</span><p>暂无输出。检查环境或开始抢票后，日志会出现在这里。</p></div>
-      </div>
-    </section>
+      <section class="log-section reveal reveal-delay-3">
+        <div class="log-heading">
+          <div><p class="section-number">04 / LIVE OUTPUT</p><h2>实时日志</h2></div>
+          <div class="log-tools"><span><i class="terminal-dot"></i>PROCESS OUTPUT</span><button id="clear-logs" type="button">清空显示</button></div>
+        </div>
+        <div id="logs" class="logs" role="log" aria-live="polite" aria-relevant="additions">
+          <div class="empty-log"><span>›_</span><p>暂无输出。检查环境或开始抢票后，日志会出现在这里。</p></div>
+        </div>
+      </section>
+    </div>
   </main>
 
   <footer><span>LOCAL ONLY · 不收集账号密码</span><span>订单结果请前往大麦确认</span></footer>
@@ -172,21 +158,18 @@
       <div class="dialog-actions"><button class="button button-secondary" value="cancel">返回检查</button><button class="button button-primary" value="confirm">确认并启动</button></div>
     </form>
   </dialog>
-  <dialog id="help-dialog" class="help-dialog" aria-labelledby="help-title">
-    <div class="help-header">
-      <div><p class="section-number">QUICK GUIDE</p><h2 id="help-title">使用说明</h2></div>
-      <button id="help-close" class="dialog-close" type="button" aria-label="关闭使用说明">×</button>
+  <dialog id="result-dialog" class="result-dialog" aria-labelledby="result-title">
+    <div class="result-header">
+      <div>
+        <p id="result-eyebrow" class="section-number">RESULT</p>
+        <h2 id="result-title">检测结果</h2>
+      </div>
+      <button id="result-close" class="dialog-close" type="button" aria-label="关闭检测结果">×</button>
     </div>
-    <div class="help-body">
-      <ol class="guide-steps">
-        <li><span>1</span><div><h3>准备手机</h3><p>手机开启 USB 调试并连接电脑。在大麦 App 里登录，完成目标演出的场次、票档和观演人预约，然后停在详情页。</p></div></li>
-        <li><span>2</span><div><h3>保存配置并检查环境</h3><p>填写设备名、Android 版本、购票数量和北京时间抢购时间。保存后点击“检查安卓环境”，全部通过再启动。</p></div></li>
-        <li><span>3</span><div><h3>校准按钮</h3><p>首次使用极速模式前，把大麦依次停在详情页、票档页和确认页，每页点一次“采集当前页按钮坐标”。</p></div></li>
-        <li><span>4</span><div><h3>启动并确认订单</h3><p>点击“开始安卓抢票”。关闭自动提交时会停在确认页；开启后会尝试点击提交。结果以大麦 App 的订单记录为准。</p></div></li>
-      </ol>
-      <div class="guide-note"><strong>关于自动提交订单</strong><p>开启后，脚本到达订单确认页时会点击一次“立即提交”。首次使用建议保持关闭。</p></div>
+    <div id="result-body" class="result-body"></div>
+    <div class="result-footer">
+      <button id="result-done" class="button button-primary" type="button">知道了</button>
     </div>
-    <div class="help-footer"><button id="help-done" class="button button-primary" type="button">知道了</button></div>
   </dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>

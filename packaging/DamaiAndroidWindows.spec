@@ -48,6 +48,8 @@ executable = EXE(
     upx=False,
     console=False,
     disable_windowed_traceback=False,
+    icon=str(ROOT / "resources" / "app.ico"),
+    version=str(ROOT / "packaging" / "file_version_info.txt"),
 )
 collection = COLLECT(
     executable,

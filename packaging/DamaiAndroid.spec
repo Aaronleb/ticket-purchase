@@ -46,6 +46,9 @@ analysis = Analysis(
 )
 pyz = PYZ(analysis.pure)
 
+APP_ICON = str(ROOT / "resources" / "app.ico")
+VERSION_INFO = str(ROOT / "packaging" / "file_version_info.txt")
+
 if sys.platform == "win32":
     # Windows 免安装版：onedir + 无控制台窗口，运行目录由构建脚本补 runtime/
     executable = EXE(
@@ -60,6 +63,8 @@ if sys.platform == "win32":
         upx=False,
         console=False,
         disable_windowed_traceback=False,
+        icon=APP_ICON,
+        version=VERSION_INFO,
     )
     collection = COLLECT(
         executable,
@@ -100,12 +105,12 @@ else:
     app = BUNDLE(
         collection,
         name="DamaiAndroid.app",
-        icon=None,
+        icon=str(ROOT / "resources" / "app.png"),
         bundle_identifier="cn.damai.androidcontroller",
         info_plist={
             "CFBundleDisplayName": "大麦安卓抢票",
-            "CFBundleShortVersionString": "1.0.0",
-            "CFBundleVersion": "1",
+            "CFBundleShortVersionString": "1.1.0",
+            "CFBundleVersion": "1.1.0",
             "NSHighResolutionCapable": True,
             "LSUIElement": False,
         },
