@@ -108,18 +108,20 @@ def run_native_console(application, *, start=True) -> dict | None:
 
     # Python.NET 3 不会把 int 隐式转成枚举或 Decimal，浮点数也不会再截成整数。
     # 枚举用枚举成员；NumericUpDown 的值用 Decimal，读回来用 Decimal.ToInt32。
-    from System.Drawing import Color, Font, Point, Size
+    from System.Drawing import Color, Font, FontStyle, Point, Size
     from System.Windows.Forms import (
-        AnchorStyles,
         Application,
+        BorderStyle,
         Button,
         CheckBox,
         ComboBox,
         ComboBoxStyle,
+        Cursors,
         DateTimePicker,
         DateTimePickerFormat,
         DialogResult,
         DockStyle,
+        FlatStyle,
         Form,
         FormBorderStyle,
         FormStartPosition,
@@ -133,72 +135,103 @@ def run_native_console(application, *, start=True) -> dict | None:
         TextBox,
     )
 
-    def ui_font(size):
+    def ui_font(size, bold=False):
+        style = FontStyle.Bold if bold else FontStyle.Regular
         for name in ("Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "Microsoft Sans Serif"):
             try:
-                return Font(name, size)
+                return Font(name, size, style)
             except Exception:
                 continue
         raise RuntimeError("系统里没有可用的界面字体")
 
     font = ui_font(9)
-    title_font = ui_font(12)
+    title_font = ui_font(16, bold=True)
+    PAPER = Color.FromArgb(245, 245, 247)
+    WHITE = Color.White
+    INK = Color.FromArgb(29, 29, 31)
+    MUTED = Color.FromArgb(110, 110, 115)
+    SOFT = Color.FromArgb(134, 134, 139)
+    LINE = Color.FromArgb(210, 210, 215)
+    BLUE = Color.FromArgb(0, 113, 227)
+    BLUE_HOVER = Color.FromArgb(0, 119, 237)
+    RED_DARK = Color.FromArgb(215, 0, 21)
+    STOP_BG = Color.FromArgb(255, 241, 240)
+    STOP_HOVER = Color.FromArgb(255, 229, 227)
+    GREEN = Color.FromArgb(52, 199, 89)
+    NO_BORDER = getattr(BorderStyle, "None")
+
+    # 必须在创建控件之前调用，否则按钮仍是经典灰色立体样式。
+    try:
+        Application.EnableVisualStyles()
+        Application.SetCompatibleTextRenderingDefault(False)
+    except Exception:
+        pass
 
     form = Form()
     form.Text = "大麦安卓抢票"
     form.Font = font
-    form.ClientSize = Size(1080, 720)
-    form.MinimumSize = Size(960, 680)
+    form.BackColor = PAPER
+    form.ForeColor = INK
+    form.ClientSize = Size(1120, 760)
+    form.MinimumSize = Size(1020, 700)
     form.StartPosition = FormStartPosition.CenterScreen
     form.FormBorderStyle = FormBorderStyle.Sizable
 
     split = SplitContainer()
-    # 先给出足够的宽度再设分隔条。默认宽度大约 150，直接写 620 会抛异常。
-    split.Size = Size(1040, 680)
-    split.SplitterDistance = 620
+    # 先给出足够的宽度再设分隔条。默认宽度大约 150，直接写 680 会抛异常。
+    split.Size = Size(1080, 720)
+    split.SplitterDistance = 680
+    split.SplitterWidth = 12
+    split.BackColor = PAPER
+    split.BorderStyle = NO_BORDER
     split.Dock = DockStyle.Fill
+    split.Panel1MinSize = 460
+    split.Panel2MinSize = 340
     form.Controls.Add(split)
     left = split.Panel1
     right = split.Panel2
+    left.BackColor = WHITE
+    right.BackColor = WHITE
 
-    heading = Label()
-    heading.Text = "安卓配置"
-    heading.Font = title_font
-    heading.Location = Point(16, 12)
-    heading.AutoSize = True
-    left.Controls.Add(heading)
-
-    def labeled_box(caption, x, y, width=180):
+    def add_label(parent, text, caption_font=None, color=INK):
         label = Label()
-        label.Text = caption
-        label.Location = Point(x, y)
+        label.Text = text
         label.AutoSize = True
+        label.Font = caption_font or font
+        label.ForeColor = color
+        label.BackColor = WHITE
+        parent.Controls.Add(label)
+        return label
+
+    def style_input(box):
+        box.BorderStyle = BorderStyle.FixedSingle
+        box.BackColor = FIELD
+        box.ForeColor = INK
+
+    def add_textbox(parent):
         box = TextBox()
-        box.Location = Point(x, y + 20)
-        box.Width = width
-        left.Controls.Add(label)
-        left.Controls.Add(box)
+        style_input(box)
+        parent.Controls.Add(box)
         return box
 
-    server_box = labeled_box("Appium 服务地址", 16, 48, 560)
+    heading = add_label(left, "安卓配置", title_font, INK)
+    server_label = add_label(left, "Appium 服务地址", color=MUTED)
+    server_box = add_textbox(left)
+    device_caption = add_label(left, "连接", color=SOFT)
+    device_label = add_label(left, "设备名", color=MUTED)
+    version_label = add_label(left, "Android 版本", color=MUTED)
+    count_label = add_label(left, "购票数量", color=MUTED)
     device_box = ComboBox()
-    device_label = Label()
-    device_label.Text = "设备名"
-    device_label.Location = Point(16, 100)
-    device_label.AutoSize = True
-    device_box.Location = Point(16, 120)
-    device_box.Width = 260
     device_box.DropDownStyle = ComboBoxStyle.DropDown
-    left.Controls.Add(device_label)
+    device_box.FlatStyle = FlatStyle.Flat
+    device_box.BackColor = FIELD
+    device_box.ForeColor = INK
     left.Controls.Add(device_box)
-    version_box = labeled_box("Android 版本", 300, 100, 120)
-    count_label = Label()
-    count_label.Text = "购票数量"
-    count_label.Location = Point(440, 100)
-    count_label.AutoSize = True
+    version_box = add_textbox(left)
     count_box = NumericUpDown()
-    count_box.Location = Point(440, 120)
-    count_box.Width = 80
+    count_box.BorderStyle = BorderStyle.FixedSingle
+    count_box.BackColor = FIELD
+    count_box.ForeColor = INK
     count_box.Minimum = Decimal(1)
     count_box.Maximum = Decimal(6)
     count_box.Increment = Decimal(1)
@@ -218,101 +251,256 @@ def run_native_console(application, *, start=True) -> dict | None:
         return int(Decimal.ToInt32(value))
 
     set_ticket_count(1)
-    left.Controls.Add(count_label)
     left.Controls.Add(count_box)
 
-    price_box = labeled_box("票档单价", 16, 156, 140)
-    total_label = Label()
-    total_label.Text = "预计总价  未填单价"
-    total_label.Location = Point(180, 178)
-    total_label.AutoSize = True
-    left.Controls.Add(total_label)
-
-    time_label = Label()
-    time_label.Text = "抢购时间（北京时间）"
-    time_label.Location = Point(16, 214)
-    time_label.AutoSize = True
+    ticket_caption = add_label(left, "票档", color=SOFT)
+    price_label = add_label(left, "票档单价", color=MUTED)
+    price_box = add_textbox(left)
+    total_label = add_label(left, "预计总价  未填单价", color=MUTED)
+    time_label = add_label(left, "抢购时间（北京时间）", color=MUTED)
     time_box = DateTimePicker()
-    time_box.Location = Point(16, 236)
-    time_box.Width = 220
     time_box.Format = DateTimePickerFormat.Custom
     time_box.CustomFormat = "yyyy-MM-dd HH:mm:ss"
     time_box.ShowUpDown = True
-    left.Controls.Add(time_label)
+    time_box.Font = font
     left.Controls.Add(time_box)
 
     commit_box = CheckBox()
     commit_box.Text = "自动提交"
-    commit_box.Location = Point(16, 276)
     commit_box.AutoSize = True
+    commit_box.BackColor = WHITE
+    commit_box.ForeColor = INK
     fast_box = CheckBox()
     fast_box.Text = "极速模式"
-    fast_box.Location = Point(140, 276)
     fast_box.AutoSize = True
     fast_box.Checked = True
+    fast_box.BackColor = WHITE
+    fast_box.ForeColor = INK
     left.Controls.Add(commit_box)
     left.Controls.Add(fast_box)
 
-    buy_box = labeled_box("立即购票坐标", 16, 312, 160)
-    confirm_box = labeled_box("确定坐标", 200, 312, 160)
-    submit_box = labeled_box("立即提交坐标", 384, 312, 160)
+    point_caption = add_label(left, "坐标", color=SOFT)
+    buy_label = add_label(left, "立即购票", color=MUTED)
+    confirm_label = add_label(left, "确定", color=MUTED)
+    submit_label = add_label(left, "立即提交", color=MUTED)
+    buy_box = add_textbox(left)
+    confirm_box = add_textbox(left)
+    submit_box = add_textbox(left)
 
-    status_label = Label()
-    status_label.Text = "就绪"
-    status_label.Font = title_font
-    status_label.Location = Point(16, 12)
-    status_label.AutoSize = True
-    message_label = Label()
-    message_label.Text = "就绪"
-    message_label.Location = Point(16, 40)
-    message_label.Size = Size(400, 36)
-    right.Controls.Add(status_label)
-    right.Controls.Add(message_label)
-
-    def make_button(parent, text, x, y, width=140):
+    def make_button(parent, text, kind):
         button = Button()
         button.Text = text
-        button.Location = Point(x, y)
-        button.Size = Size(width, 32)
+        button.Font = ui_font(9 if kind == "outline" else 10, bold=(kind == "primary"))
+        button.FlatStyle = FlatStyle.Flat
+        button.UseVisualStyleBackColor = False
+        button.Cursor = Cursors.Hand
+        button.FlatAppearance.BorderColor = LINE
+        button.FlatAppearance.BorderSize = 1 if kind == "outline" else 0
+        palette = {
+            "primary": (BLUE, Color.White, BLUE_HOVER, Color.FromArgb(210, 210, 215), Color.White),
+            "stop": (STOP_BG, RED_DARK, STOP_HOVER, FIELD, SOFT),
+            "outline": (WHITE, INK, FIELD, FIELD, SOFT),
+        }
+        back, fore, hover, disabled_back, disabled_fore = palette[kind]
+
+        def paint(_sender, _args):
+            enabled = bool(button.Enabled)
+            button.BackColor = back if enabled else disabled_back
+            button.ForeColor = fore if enabled else disabled_fore
+            button.FlatAppearance.MouseOverBackColor = hover if enabled else disabled_back
+            button.FlatAppearance.MouseDownBackColor = hover if enabled else disabled_back
+
+        button.EnabledChanged += paint
+        paint(None, None)
         parent.Controls.Add(button)
         return button
 
-    save_button = make_button(left, "保存配置", 16, 380, 120)
-    calibrate_button = make_button(left, "采集当前页坐标", 150, 380, 150)
-    negative_button = make_button(left, "采集已预约模板", 314, 380, 150)
-    hint_label = Label()
-    hint_label.Text = "请先在手机大麦 App 中登录并完成预约，停在目标详情页。"
-    hint_label.Location = Point(16, 424)
-    hint_label.Size = Size(560, 40)
-    left.Controls.Add(hint_label)
+    save_button = make_button(left, "保存配置", "outline")
+    calibrate_button = make_button(left, "采集当前页坐标", "outline")
+    negative_button = make_button(left, "采集已预约模板", "outline")
+    hint_label = add_label(left, "请先在手机大麦 App 中登录并完成预约，停在目标详情页。", color=MUTED)
+    hint_label.AutoSize = False
 
-    start_button = make_button(right, "开始安卓抢票", 16, 84, 180)
-    stop_button = make_button(right, "停止任务", 210, 84, 120)
-    refresh_button = make_button(right, "重新检测设备", 16, 128, 150)
-    sync_button = make_button(right, "对时检查", 180, 128, 120)
-    network_button = make_button(right, "网络测试", 16, 168, 150)
-    performance_button = make_button(right, "设备性能测试", 180, 168, 150)
-    prewarm_button = make_button(right, "预热票档页", 16, 208, 150)
-    check_button = make_button(right, "检查安卓环境", 180, 208, 150)
+    status_dot = add_label(right, "●", color=GREEN)
+    status_label = add_label(right, "就绪", title_font, INK)
+    message_label = add_label(right, "连接手机后即可开始", color=MUTED)
+    message_label.AutoSize = False
 
+    start_button = make_button(right, "开始安卓抢票", "primary")
+    stop_button = make_button(right, "停止任务", "stop")
+    stop_button.Enabled = False
+    refresh_button = make_button(right, "重新检测设备", "outline")
+    check_button = make_button(right, "检查安卓环境", "outline")
+    sync_button = make_button(right, "对时检查", "outline")
+    network_button = make_button(right, "网络测试", "outline")
+    performance_button = make_button(right, "设备性能测试", "outline")
+    prewarm_button = make_button(right, "预热票档页", "outline")
+
+    timing_caption = add_label(right, "本次耗时", color=SOFT)
     timing_box = TextBox()
-    timing_box.Location = Point(16, 252)
-    timing_box.Size = Size(400, 72)
     timing_box.Multiline = True
     timing_box.ReadOnly = True
     timing_box.ScrollBars = ScrollBars.Vertical
-    timing_box.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+    timing_box.BorderStyle = BorderStyle.FixedSingle
+    timing_box.BackColor = FIELD
+    timing_box.ForeColor = INK
     right.Controls.Add(timing_box)
 
+    log_caption = add_label(right, "运行日志", color=SOFT)
     log_box = TextBox()
-    log_box.Location = Point(16, 336)
-    log_box.Size = Size(400, 340)
     log_box.Multiline = True
     log_box.ReadOnly = True
     log_box.ScrollBars = ScrollBars.Vertical
-    log_box.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
-    log_box.Font = Font("Consolas", 9)
+    log_box.BorderStyle = BorderStyle.FixedSingle
+    log_box.BackColor = FIELD
+    log_box.ForeColor = INK
+    try:
+        log_box.Font = Font("Consolas", 9)
+    except Exception:
+        log_box.Font = font
     right.Controls.Add(log_box)
+
+    layout_guard = {"busy": False}
+
+    def layout_left(_sender=None, _args=None):
+        if layout_guard["busy"]:
+            return
+        width = left.ClientSize.Width
+        if width < 320:
+            return
+        layout_guard["busy"] = True
+        try:
+            margin = 28
+            inner = width - margin * 2
+            gap = 14
+            y = 22
+            heading.Location = Point(margin, y)
+            y = 64
+            if server_box.Visible:
+                server_label.Visible = True
+                server_label.Location = Point(margin, y)
+                y += 22
+                server_box.Location = Point(margin, y)
+                server_box.Width = inner
+                y += 42
+            else:
+                server_label.Visible = False
+            device_caption.Location = Point(margin, y)
+            y += 24
+            count_w = 88
+            version_w = 128
+            device_w = max(120, inner - count_w - version_w - gap * 2)
+            version_x = margin + device_w + gap
+            count_x = version_x + version_w + gap
+            device_label.Location = Point(margin, y)
+            version_label.Location = Point(version_x, y)
+            count_label.Location = Point(count_x, y)
+            y += 22
+            device_box.Location = Point(margin, y)
+            device_box.Width = device_w
+            version_box.Location = Point(version_x, y)
+            version_box.Width = version_w
+            count_box.Location = Point(count_x, y)
+            count_box.Width = count_w
+            y += 46
+            ticket_caption.Location = Point(margin, y)
+            y += 24
+            price_label.Location = Point(margin, y)
+            y += 22
+            price_box.Location = Point(margin, y)
+            price_box.Width = 180
+            total_label.Location = Point(margin + 196, y + 4)
+            y += 46
+            time_label.Location = Point(margin, y)
+            y += 22
+            time_box.Location = Point(margin, y)
+            time_box.Width = min(280, inner)
+            y += 46
+            commit_box.Location = Point(margin, y)
+            fast_box.Location = Point(margin + 148, y)
+            y += 42
+            point_caption.Location = Point(margin, y)
+            y += 24
+            col = max(80, (inner - gap * 2) // 3)
+            buy_x = margin
+            confirm_x = margin + col + gap
+            submit_x = margin + (col + gap) * 2
+            buy_label.Location = Point(buy_x, y)
+            confirm_label.Location = Point(confirm_x, y)
+            submit_label.Location = Point(submit_x, y)
+            y += 22
+            buy_box.Location = Point(buy_x, y)
+            buy_box.Width = col
+            confirm_box.Location = Point(confirm_x, y)
+            confirm_box.Width = col
+            submit_box.Location = Point(submit_x, y)
+            submit_box.Width = col
+            y += 48
+            button_w = max(96, (inner - gap * 2) // 3)
+            save_button.Location = Point(margin, y)
+            save_button.Size = Size(button_w, 36)
+            calibrate_button.Location = Point(margin + button_w + gap, y)
+            calibrate_button.Size = Size(button_w, 36)
+            negative_button.Location = Point(margin + (button_w + gap) * 2, y)
+            negative_button.Size = Size(button_w, 36)
+            y += 52
+            hint_label.Location = Point(margin, y)
+            hint_label.Size = Size(inner, 40)
+        finally:
+            layout_guard["busy"] = False
+
+    def layout_right(_sender=None, _args=None):
+        if layout_guard["busy"]:
+            return
+        width = right.ClientSize.Width
+        height = right.ClientSize.Height
+        if width < 260 or height < 240:
+            return
+        layout_guard["busy"] = True
+        try:
+            margin = 28
+            inner = width - margin * 2
+            gap = 10
+            y = 24
+            status_dot.Location = Point(margin, y + 6)
+            status_label.Location = Point(margin + 20, y)
+            y += 36
+            message_label.Location = Point(margin, y)
+            message_label.Size = Size(inner, 32)
+            y += 40
+            start_button.Location = Point(margin, y)
+            start_button.Size = Size(inner, 44)
+            y += 54
+            stop_button.Location = Point(margin, y)
+            stop_button.Size = Size(inner, 36)
+            y += 52
+            col = max(80, (inner - gap) // 2)
+            grid = (
+                (refresh_button, check_button),
+                (sync_button, network_button),
+                (performance_button, prewarm_button),
+            )
+            for row, pair in enumerate(grid):
+                for column, button in enumerate(pair):
+                    button.Location = Point(margin + column * (col + gap), y + row * 42)
+                    button.Size = Size(col, 34)
+            y += 42 * 3 + 8
+            timing_caption.Location = Point(margin, y)
+            y += 22
+            timing_box.Location = Point(margin, y)
+            timing_box.Size = Size(inner, 72)
+            y += 84
+            log_caption.Location = Point(margin, y)
+            y += 22
+            log_box.Location = Point(margin, y)
+            log_box.Size = Size(inner, max(120, height - y - margin))
+        finally:
+            layout_guard["busy"] = False
+
+    layout_left()
+    layout_right()
+    left.Resize += layout_left
+    right.Resize += layout_right
 
     state = {"config": {}, "closed": False, "busy": False}
 
@@ -323,7 +511,7 @@ def run_native_console(application, *, start=True) -> dict | None:
 
     def set_message(text, error=False):
         message_label.Text = text
-        message_label.ForeColor = Color.DarkRed if error else Color.Black
+        message_label.ForeColor = RED_DARK if error else MUTED
 
     def current_config():
         payload = dict(state["config"])
@@ -365,6 +553,8 @@ def run_native_console(application, *, start=True) -> dict | None:
         update_total()
         managed = bool(application.status().get("managed_appium"))
         server_box.Visible = not managed
+        server_label.Visible = not managed
+        layout_left()
 
     def update_total(*_args):
         raw = price_box.Text.replace(",", "").strip()
@@ -391,8 +581,18 @@ def run_native_console(application, *, start=True) -> dict | None:
 
     def apply_status(status):
         phase = status.get("phase") or "idle"
-        status_label.Text = PHASE_LABELS.get(phase, phase)
-        set_message(status.get("message") or "就绪", error=phase == "error")
+        phase_text = PHASE_LABELS.get(phase, phase)
+        status_label.Text = phase_text
+        if phase == "error":
+            status_dot.ForeColor = RED_DARK
+        elif phase in ACTIVE_PHASES:
+            status_dot.ForeColor = GREEN
+        else:
+            status_dot.ForeColor = SOFT
+        message = status.get("message") or ""
+        if message == phase_text:
+            message = ""
+        set_message(message or "连接手机后即可开始", error=phase == "error")
         active = phase in ACTIVE_PHASES
         start_button.Enabled = not active
         stop_button.Enabled = phase == "grabbing"
