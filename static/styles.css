@@ -458,4 +458,14 @@ dialog p:not(.section-number) { color: var(--muted); font-size: 13px; line-heigh
 .advanced-block > summary::after { content: "＋"; float: right; }
 .advanced-block[open] > summary::after { content: "－"; }
 .advanced-block .field-grid { padding-bottom: 14px; }
+.check-block { margin-top: 8px; border-top: 1px solid #ebebee; }
+.check-block > summary { cursor: pointer; list-style: none; padding: 14px 2px 4px; color: var(--ink); font-size: 13px; font-weight: 600; }
+.check-block > summary::-webkit-details-marker { display: none; }
+.check-block > summary::after { content: "＋"; float: right; color: var(--muted); font-weight: 400; }
+.check-block[open] > summary::after { content: "－"; }
+.check-block[open] > summary { margin-bottom: 14px; }
+.check-block .button-block + .button-block,
+.check-block .operation-hint + .button-block,
+.check-block .diagnostics-results + .button-block,
+.check-block .operation-divider + .button-block { margin-top: 10px; }
 .calibrate-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 4px; }

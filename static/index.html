@@ -79,7 +79,7 @@
           <label class="toggle-field"><input id="android-fast-mode" type="checkbox"><span class="toggle"></span><span><strong>极速模式</strong><small>开售瞬间只按坐标点「确定」「立即提交」，不读页面不拍照；失败直接结束并提示原因</small></span></label>
         </div>
 
-        <details class="advanced-block">
+        <details class="advanced-block" open>
           <summary>坐标（选填，留空按屏幕比例自动算）</summary>
           <div class="field-grid">
             <label class="field"><span>「立即购票」坐标</span><input id="android-buy-point" type="text" placeholder="例如 764,2556" autocomplete="off"></label>
@@ -114,23 +114,26 @@
               <li>在大麦 App 登录，完成场次、票档和观演人预约</li>
               <li>停在目标详情页，保持 Mac 与手机唤醒并启用系统自动校时</li>
             </ol>
-            <button id="android-refresh-devices" class="button button-outline button-block" type="button">重新检测设备</button>
-            <button id="android-time-sync" class="button button-outline button-block" type="button">对时检查</button>
-            <p id="android-time-sync-hint" class="operation-hint">测量本机与手机、大麦服务器的时钟偏差，抢票时会自动对齐手机时钟。</p>
-            <button id="android-network-test" class="button button-outline button-block" type="button">网络测试</button>
-            <p id="android-network-hint" class="operation-hint">测试手机到 detail/mtop 的 RTT、抖动、丢包与 Wi-Fi 信号。</p>
-            <div id="android-network-results" class="diagnostics-results" role="status" hidden></div>
-            <button id="android-performance-test" class="button button-outline button-block" type="button">设备性能测试</button>
-            <p id="android-performance-hint" class="operation-hint">读取内存、温度、动画、帧率与大麦进程状态。</p>
-            <div id="android-performance-results" class="diagnostics-results" role="status" hidden></div>
-            <button id="android-prewarm" class="button button-outline button-block" type="button">预热票档页（2 次）</button>
-            <p id="android-prewarm-hint" class="operation-hint">先打开一个非目标演出的详情页（目标详情页留在上一页）再点此按钮；会打开/返回原生票档页 2 次，最后退回上一页，不会点确定或下单。</p>
-            <div id="android-prewarm-results" class="diagnostics-results" role="status" hidden></div>
+            <details class="check-block">
+              <summary>检测（设备、对时、网络、环境）</summary>
+              <button id="android-refresh-devices" class="button button-outline button-block" type="button">重新检测设备</button>
+              <button id="android-time-sync" class="button button-outline button-block" type="button">对时检查</button>
+              <p id="android-time-sync-hint" class="operation-hint">测量本机与手机、大麦服务器的时钟偏差，抢票时会自动对齐手机时钟。</p>
+              <button id="android-network-test" class="button button-outline button-block" type="button">网络测试</button>
+              <p id="android-network-hint" class="operation-hint">测试手机到 detail/mtop 的 RTT、抖动、丢包与 Wi-Fi 信号。</p>
+              <div id="android-network-results" class="diagnostics-results" role="status" hidden></div>
+              <button id="android-performance-test" class="button button-outline button-block" type="button">设备性能测试</button>
+              <p id="android-performance-hint" class="operation-hint">读取内存、温度、动画、帧率与大麦进程状态。</p>
+              <div id="android-performance-results" class="diagnostics-results" role="status" hidden></div>
+              <button id="android-prewarm" class="button button-outline button-block" type="button">预热票档页（2 次）</button>
+              <p id="android-prewarm-hint" class="operation-hint">先打开一个非目标演出的详情页（目标详情页留在上一页）再点此按钮；会打开/返回原生票档页 2 次，最后退回上一页，不会点确定或下单。</p>
+              <div id="android-prewarm-results" class="diagnostics-results" role="status" hidden></div>
+              <div class="operation-divider"></div>
+              <button id="check-button" class="button button-outline button-block" type="button">检查安卓环境</button>
+              <p id="check-hint" class="operation-hint">检查 Appium、ADB、设备与大麦 App。</p>
+              <div id="android-check-results" class="android-check-results" role="status" hidden></div>
+            </details>
           </div>
-          <div class="operation-divider"></div>
-          <button id="check-button" class="button button-outline button-block" type="button">检查安卓环境</button>
-          <p id="check-hint" class="operation-hint">检查 Appium、ADB、设备与大麦 App。</p>
-          <div id="android-check-results" class="android-check-results" role="status" hidden></div>
         </section>
 
         <section class="mini-card reveal reveal-delay-3">
