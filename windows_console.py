@@ -96,7 +96,10 @@ def sale_time_text(value) -> str:
     return text
 
 
-def run_native_console(application) -> None:
+def run_native_console(application, *, start=True) -> None:
+    from process_utils import unblock_downloaded_binaries
+
+    unblock_downloaded_binaries()
     import clr
 
     clr.AddReference("System.Windows.Forms")
@@ -127,8 +130,16 @@ def run_native_console(application) -> None:
         TextBox,
     )
 
-    font = Font("Microsoft YaHei UI", 9)
-    title_font = Font("Microsoft YaHei UI", 12)
+    def ui_font(size):
+        for name in ("Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", "Microsoft Sans Serif"):
+            try:
+                return Font(name, size)
+            except Exception:
+                continue
+        raise RuntimeError("系统里没有可用的界面字体")
+
+    font = ui_font(9)
+    title_font = ui_font(12)
 
     form = Form()
     form.Text = "大麦安卓抢票"
@@ -139,8 +150,10 @@ def run_native_console(application) -> None:
     form.FormBorderStyle = FormBorderStyle.Sizable
 
     split = SplitContainer()
-    split.Dock = DockStyle.Fill
+    # 先给出足够的宽度再设分隔条。默认宽度大约 150，直接写 620 会抛异常。
+    split.Size = Size(1040, 680)
     split.SplitterDistance = 620
+    split.Dock = DockStyle.Fill
     form.Controls.Add(split)
     left = split.Panel1
     right = split.Panel2
@@ -506,6 +519,11 @@ def run_native_console(application) -> None:
     negative_button.Click += calibrate_negative
     price_box.TextChanged += update_total
     count_box.ValueChanged += update_total
+
+    if not start:
+        # 控件和枚举已经建完。不订阅日志、不进入消息循环，供 Windows 冒烟使用。
+        form.Dispose()
+        return
 
     def on_event(event):
         kind = event.get("type")

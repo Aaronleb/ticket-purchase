@@ -1,6 +1,10 @@
 大麦安卓抢票（Windows 10/11 64 位）
 
 1. 把 DamaiAndroid-windows-x64.zip 解压到任意目录（建议路径不含空格）。
+   如果是从浏览器下载的，先在压缩包属性里勾选“解除锁定”再解压。
+   已经解压的旧包，在解压目录打开 PowerShell 执行：
+     Get-ChildItem -LiteralPath . -Recurse | Unblock-File
+   否则 Python.Runtime.dll 会被标记为来自网络，窗口无法启动。
 2. （可选）在解压目录运行 create_shortcut.ps1，创建开始菜单和桌面快捷方式：
      powershell -ExecutionPolicy Bypass -File .\create_shortcut.ps1
 3. 双击 DamaiAndroid.exe（或快捷方式）启动，控制台会在独立桌面窗口中打开。

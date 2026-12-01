@@ -56,3 +56,25 @@ def test_terminate_process_tree_uses_posix_process_group():
         process_utils.terminate_process_tree(proc)
     killpg.assert_called_once_with(123, process_utils.signal.SIGTERM)
     proc.wait.assert_called_once_with(timeout=4)
+
+
+def test_unblock_downloaded_binaries_skips_non_windows(tmp_path):
+    with patch("process_utils.os.name", "posix"):
+        assert process_utils.unblock_downloaded_binaries([tmp_path]) == 0
+
+
+def test_unblock_downloaded_binaries_clears_dll_zone_identifier(tmp_path):
+    dll = tmp_path / "Python.Runtime.dll"
+    dll.write_bytes(b"MZ")
+    (tmp_path / "readme.txt").write_text("skip", encoding="utf-8")
+    removed = []
+
+    def fake_remove(path):
+        removed.append(path)
+
+    with (
+        patch("process_utils.os.name", "nt"),
+        patch("process_utils.os.remove", side_effect=fake_remove),
+    ):
+        assert process_utils.unblock_downloaded_binaries([tmp_path]) == 1
+    assert removed == [str(dll) + ":Zone.Identifier"]

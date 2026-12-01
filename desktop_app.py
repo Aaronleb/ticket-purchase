@@ -441,6 +441,9 @@ def run_console(
 
 def main(argv: list[str] | None = None) -> int:
     ensure_standard_streams()
+    from process_utils import unblock_downloaded_binaries
+
+    unblock_downloaded_binaries()
     args = build_parser().parse_args(argv)
     resources = (args.resources or default_resource_root()).resolve()
     if args.self_check:

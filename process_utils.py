@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import sys
 
 
 def no_window_kwargs() -> dict:
@@ -59,3 +60,56 @@ def terminate_process_tree(proc, timeout: float = 4) -> None:
             except ProcessLookupError:
                 pass
         proc.wait(timeout=2)
+
+
+def unblock_downloaded_binaries(roots=None) -> int:
+    """去掉浏览器下载带上的 Zone.Identifier，否则 Python.Runtime.dll 无法解析导出。
+
+    从网页下载的 zip 解压后，DLL 会被标记为来自网络。Windows 仍能打开文件，
+    但拒绝解析 ``Python.Runtime.Loader.Initialize``，pythonnet 就在这里启动失败。
+    """
+    if os.name != "nt":
+        return 0
+    if roots is None:
+        roots = _frozen_runtime_dirs()
+    cleared = 0
+    seen = set()
+    for root in roots:
+        root = os.path.abspath(root)
+        if root in seen or not os.path.isdir(root):
+            continue
+        seen.add(root)
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for name in filenames:
+                if not name.lower().endswith((".dll", ".pyd")):
+                    continue
+                zone = os.path.join(dirpath, name) + ":Zone.Identifier"
+                try:
+                    os.remove(zone)
+                except OSError:
+                    continue
+                cleared += 1
+    return cleared
+
+
+def _frozen_runtime_dirs() -> list[str]:
+    if not getattr(sys, "frozen", False):
+        return []
+    bases = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bases.append(meipass)
+    bases.append(os.path.dirname(os.path.abspath(sys.executable)))
+    relatives = (
+        os.path.join("pythonnet", "runtime"),
+        "clr_loader",
+        os.path.join("_internal", "pythonnet", "runtime"),
+        os.path.join("_internal", "clr_loader"),
+    )
+    found = []
+    for base in bases:
+        for relative in relatives:
+            path = os.path.join(base, relative)
+            if os.path.isdir(path):
+                found.append(path)
+    return found
