@@ -320,7 +320,11 @@ def run_native_console(application, *, start=True) -> dict | None:
     ticket_caption = add_label(config_card, "票档", color=SOFT)
     price_label = add_label(config_card, "票档单价", color=MUTED)
     price_well, price_box = add_well(config_card)
-    total_label = add_label(config_card, "预计总价  未填单价", color=MUTED)
+    total_caption = add_label(config_card, "预计总价", color=MUTED)
+    total_well = Panel()
+    total_well.BackColor = FIELD
+    config_card.Controls.Add(total_well)
+    total_label = add_label(total_well, "未填单价", color=SOFT, back=FIELD)
     time_label = add_label(config_card, "抢购时间（北京时间）", color=MUTED)
     time_well = Panel()
     time_well.BackColor = FIELD
@@ -451,6 +455,14 @@ def run_native_console(application, *, start=True) -> dict | None:
         box.Width = max(24, width - 24)
         clip_round(well, 12)
 
+    def place_host(well, control, x, y, width, inset_x, inset_y, control_h):
+        well.Visible = True
+        well.Location = Point(x, y)
+        well.Size = Size(width, field_h)
+        control.Location = Point(inset_x, inset_y)
+        control.Size = Size(max(40, width - inset_x * 2), control_h)
+        clip_round(well, 12)
+
     def round_button(button):
         kind = button_kinds.get(button)
         radius = button.Height // 2 if kind in ("primary", "stop") else 12
@@ -476,16 +488,18 @@ def run_native_console(application, *, start=True) -> dict | None:
             def content_bottom(push):
                 cursor = 78
                 if server_box.Visible:
-                    cursor += 22 + field_h + 22
-                cursor += 26 + 22 + field_h
+                    cursor += 22 + field_h + 18
+                cursor += 24 + 22 + field_h + 16
+                cursor += 22 + field_h
                 cursor += 28 + push
-                cursor += 26 + 22 + field_h + 18 + 22 + field_h + 20 + 48
+                cursor += 24 + 22 + field_h + 16
+                cursor += 22 + field_h + 16 + 48
                 cursor += 28 + push
                 cursor += 26 + 22 + field_h + 22 + 40
                 return cursor
 
-            room = card_h - footer - content_bottom(0)
-            push = 0 if room <= 0 else min(36, room // 2)
+            room = card_h - footer - 16 - content_bottom(0)
+            push = 0 if room <= 0 else min(28, room // 2)
             config_card.Location = Point(margin, margin)
             config_card.Size = Size(card_w, card_h)
             y = 28
@@ -497,53 +511,43 @@ def run_native_console(application, *, start=True) -> dict | None:
                 server_label.Location = Point(pad, y)
                 y += 22
                 place_well(server_well, server_box, pad, y, inner)
-                y += field_h + 22
+                y += field_h + 18
             else:
                 server_label.Visible = False
                 server_well.Visible = False
+            half = max(120, (inner - gap) // 2)
+            right_x = pad + half + gap
             device_caption.Location = Point(pad, y)
-            y += 26
-            count_w = 108
-            version_w = 148
-            device_w = max(160, inner - count_w - version_w - gap * 2)
-            version_x = pad + device_w + gap
-            count_x = version_x + version_w + gap
+            y += 24
             device_label.Location = Point(pad, y)
-            version_label.Location = Point(version_x, y)
-            count_label.Location = Point(count_x, y)
             y += 22
-            device_well.Location = Point(pad, y)
-            device_well.Size = Size(device_w, field_h)
-            device_box.Location = Point(10, 8)
-            device_box.Size = Size(max(40, device_w - 18), 28)
-            clip_round(device_well, 12)
-            place_well(version_well, version_box, version_x, y, version_w)
-            count_well.Location = Point(count_x, y)
-            count_well.Size = Size(count_w, field_h)
-            count_box.Location = Point(8, 8)
-            count_box.Size = Size(max(48, count_w - 14), 28)
-            clip_round(count_well, 12)
+            place_host(device_well, device_box, pad, y, inner, 10, 8, 28)
+            y += field_h + 16
+            version_label.Location = Point(pad, y)
+            count_label.Location = Point(right_x, y)
+            y += 22
+            place_well(version_well, version_box, pad, y, half)
+            place_host(count_well, count_box, right_x, y, half, 8, 8, 28)
             y += field_h + 28 + push
             ticket_caption.Location = Point(pad, y)
-            y += 26
+            y += 24
             price_label.Location = Point(pad, y)
+            total_caption.Location = Point(right_x, y)
             y += 22
-            price_w = max(180, inner - 230)
-            place_well(price_well, price_box, pad, y, price_w)
-            total_label.Location = Point(pad + price_w + 16, y + 12)
-            y += field_h + 18
+            place_well(price_well, price_box, pad, y, half)
+            total_well.Location = Point(right_x, y)
+            total_well.Size = Size(half, field_h)
+            total_label.Location = Point(14, 12)
+            clip_round(total_well, 12)
+            y += field_h + 16
             time_label.Location = Point(pad, y)
             y += 22
-            time_well.Location = Point(pad, y)
-            time_well.Size = Size(inner, field_h)
-            time_box.Location = Point(10, 6)
-            time_box.Size = Size(max(80, inner - 20), 32)
-            clip_round(time_well, 12)
-            y += field_h + 20
+            place_host(time_well, time_box, pad, y, inner, 10, 6, 32)
+            y += field_h + 16
             option_bar.Location = Point(pad, y)
             option_bar.Size = Size(inner, 48)
             commit_box.Location = Point(16, 14)
-            fast_box.Location = Point(168, 14)
+            fast_box.Location = Point(half + 16, 14)
             clip_round(option_bar, 14)
             y += 48 + 28 + push
             point_caption.Location = Point(pad, y)
@@ -569,7 +573,7 @@ def run_native_console(application, *, start=True) -> dict | None:
             negative_button.Size = Size(button_w, 40)
             for button in (save_button, calibrate_button, negative_button):
                 round_button(button)
-            if y + 48 > card_h - footer:
+            if y + 52 > card_h - footer:
                 hint_line.Location = Point(pad, y + 52)
                 hint_label.Location = Point(pad, y + 66)
                 config_card.AutoScroll = True
@@ -722,9 +726,11 @@ def run_native_console(application, *, start=True) -> dict | None:
         if unit > 0 and count > 0:
             total = unit * count
             shown = str(int(total)) if total == int(total) else f"{total:.2f}"
-            total_label.Text = f"预计总价  ¥{shown}"
+            total_label.Text = f"¥{shown}"
+            total_label.ForeColor = INK
         else:
-            total_label.Text = "预计总价  未填单价"
+            total_label.Text = "未填单价"
+            total_label.ForeColor = SOFT
 
     def append_log(entry):
         log_empty.Visible = False
