@@ -227,15 +227,25 @@ def run_native_console(application, *, start=True) -> dict | None:
     config_card = Panel()
     config_card.BackColor = WHITE
     left.Controls.Add(config_card)
+    action_card = Panel()
+    action_card.BackColor = WHITE
+    right.Controls.Add(action_card)
     timing_card = Panel()
-    timing_card.BackColor = WHITE
-    right.Controls.Add(timing_card)
+    timing_card.BackColor = FIELD
+    action_card.Controls.Add(timing_card)
     log_card = Panel()
     log_card.BackColor = NIGHT
     right.Controls.Add(log_card)
+    log_head = Panel()
+    log_head.BackColor = Color.FromArgb(22, 22, 24)
+    log_card.Controls.Add(log_head)
     option_bar = Panel()
     option_bar.BackColor = FIELD
     config_card.Controls.Add(option_bar)
+    hint_line = Panel()
+    hint_line.BackColor = LINE
+    hint_line.Height = 1
+    config_card.Controls.Add(hint_line)
 
     def add_label(parent, text, caption_font=None, color=INK, back=WHITE):
         label = Label()
@@ -267,16 +277,22 @@ def run_native_console(application, *, start=True) -> dict | None:
     device_label = add_label(config_card, "设备名", color=MUTED)
     version_label = add_label(config_card, "Android 版本", color=MUTED)
     count_label = add_label(config_card, "购票数量", color=MUTED)
+    device_well = Panel()
+    device_well.BackColor = FIELD
+    config_card.Controls.Add(device_well)
     device_box = ComboBox()
     device_box.DropDownStyle = ComboBoxStyle.DropDown
     device_box.FlatStyle = FlatStyle.Flat
     device_box.BackColor = FIELD
     device_box.ForeColor = INK
     device_box.Font = input_font
-    config_card.Controls.Add(device_box)
+    device_well.Controls.Add(device_box)
     version_well, version_box = add_well(config_card)
+    count_well = Panel()
+    count_well.BackColor = FIELD
+    config_card.Controls.Add(count_well)
     count_box = NumericUpDown()
-    count_box.BorderStyle = BorderStyle.FixedSingle
+    count_box.BorderStyle = NO_BORDER
     count_box.BackColor = FIELD
     count_box.ForeColor = INK
     count_box.Font = input_font
@@ -299,20 +315,23 @@ def run_native_console(application, *, start=True) -> dict | None:
         return int(Decimal.ToInt32(value))
 
     set_ticket_count(1)
-    config_card.Controls.Add(count_box)
+    count_well.Controls.Add(count_box)
 
     ticket_caption = add_label(config_card, "票档", color=SOFT)
     price_label = add_label(config_card, "票档单价", color=MUTED)
     price_well, price_box = add_well(config_card)
     total_label = add_label(config_card, "预计总价  未填单价", color=MUTED)
     time_label = add_label(config_card, "抢购时间（北京时间）", color=MUTED)
+    time_well = Panel()
+    time_well.BackColor = FIELD
+    config_card.Controls.Add(time_well)
     time_box = DateTimePicker()
     time_box.Format = DateTimePickerFormat.Custom
     time_box.CustomFormat = "yyyy-MM-dd HH:mm:ss"
     time_box.ShowUpDown = True
     time_box.Font = input_font
     time_box.CalendarFont = input_font
-    config_card.Controls.Add(time_box)
+    time_well.Controls.Add(time_box)
 
     commit_box = CheckBox()
     commit_box.Text = "自动提交"
@@ -379,33 +398,34 @@ def run_native_console(application, *, start=True) -> dict | None:
     )
     hint_label.AutoSize = False
 
-    status_dot = add_label(right, "●", color=GREEN, back=PAPER)
-    status_label = add_label(right, "就绪", status_font, INK, PAPER)
-    message_label = add_label(right, "连接手机后即可开始", color=MUTED, back=PAPER)
+    status_dot = add_label(action_card, "●", color=GREEN, back=WHITE)
+    status_label = add_label(action_card, "就绪", status_font, INK, WHITE)
+    message_label = add_label(action_card, "连接手机后即可开始", color=MUTED, back=WHITE)
     message_label.AutoSize = False
 
-    start_button = make_button(right, "开始安卓抢票", "primary")
-    stop_button = make_button(right, "停止任务", "stop")
+    start_button = make_button(action_card, "开始安卓抢票", "primary")
+    stop_button = make_button(action_card, "停止任务", "stop")
     stop_button.Enabled = False
-    refresh_button = make_button(right, "重新检测设备", "outline")
-    check_button = make_button(right, "检查安卓环境", "outline")
-    sync_button = make_button(right, "对时检查", "outline")
-    network_button = make_button(right, "网络测试", "outline")
-    performance_button = make_button(right, "设备性能测试", "outline")
-    prewarm_button = make_button(right, "预热票档页", "outline")
+    refresh_button = make_button(action_card, "重新检测设备", "outline")
+    check_button = make_button(action_card, "检查安卓环境", "outline")
+    sync_button = make_button(action_card, "对时检查", "outline")
+    network_button = make_button(action_card, "网络测试", "outline")
+    performance_button = make_button(action_card, "设备性能测试", "outline")
+    prewarm_button = make_button(action_card, "预热票档页", "outline")
 
-    timing_caption = add_label(right, "本次耗时", color=SOFT, back=PAPER)
+    timing_caption = add_label(action_card, "本次耗时", color=SOFT, back=WHITE)
     timing_box = TextBox()
     timing_box.Multiline = True
     timing_box.ReadOnly = True
     timing_box.ScrollBars = ScrollBars.Vertical
     timing_box.BorderStyle = NO_BORDER
-    timing_box.BackColor = WHITE
+    timing_box.BackColor = FIELD
     timing_box.ForeColor = INK
     timing_box.Font = font
     timing_card.Controls.Add(timing_box)
+    timing_empty = add_label(timing_card, "开抢后显示各阶段耗时", color=SOFT, back=FIELD)
 
-    log_caption = add_label(log_card, "运行日志", color=NIGHT_MUTED, back=NIGHT)
+    log_caption = add_label(log_head, "运行日志", color=NIGHT_MUTED, back=Color.FromArgb(22, 22, 24))
     log_box = TextBox()
     log_box.Multiline = True
     log_box.ReadOnly = True
@@ -418,6 +438,7 @@ def run_native_console(application, *, start=True) -> dict | None:
     except Exception:
         log_box.Font = font
     log_card.Controls.Add(log_box)
+    log_empty = add_label(log_card, "日志会写在这里", color=NIGHT_MUTED, back=NIGHT)
 
     layout_guard = {"busy": False}
     field_h = 44
@@ -446,9 +467,27 @@ def run_native_console(application, *, start=True) -> dict | None:
         try:
             margin = 16
             card_w = width - margin * 2
+            card_h = height - margin * 2
             pad = 32
             inner = card_w - pad * 2
             gap = 14
+            footer = 72
+
+            def content_bottom(push):
+                cursor = 78
+                if server_box.Visible:
+                    cursor += 22 + field_h + 22
+                cursor += 26 + 22 + field_h
+                cursor += 28 + push
+                cursor += 26 + 22 + field_h + 18 + 22 + field_h + 20 + 48
+                cursor += 28 + push
+                cursor += 26 + 22 + field_h + 22 + 40
+                return cursor
+
+            room = card_h - footer - content_bottom(0)
+            push = 0 if room <= 0 else min(36, room // 2)
+            config_card.Location = Point(margin, margin)
+            config_card.Size = Size(card_w, card_h)
             y = 28
             heading.Location = Point(pad, y)
             y = 78
@@ -464,39 +503,49 @@ def run_native_console(application, *, start=True) -> dict | None:
                 server_well.Visible = False
             device_caption.Location = Point(pad, y)
             y += 26
-            count_w = 96
-            version_w = 140
-            device_w = max(140, inner - count_w - version_w - gap * 2)
+            count_w = 108
+            version_w = 148
+            device_w = max(160, inner - count_w - version_w - gap * 2)
             version_x = pad + device_w + gap
             count_x = version_x + version_w + gap
             device_label.Location = Point(pad, y)
             version_label.Location = Point(version_x, y)
             count_label.Location = Point(count_x, y)
             y += 22
-            device_box.Location = Point(pad, y)
-            device_box.Size = Size(device_w, field_h)
+            device_well.Location = Point(pad, y)
+            device_well.Size = Size(device_w, field_h)
+            device_box.Location = Point(10, 8)
+            device_box.Size = Size(max(40, device_w - 18), 28)
+            clip_round(device_well, 12)
             place_well(version_well, version_box, version_x, y, version_w)
-            count_box.Location = Point(count_x, y)
-            count_box.Size = Size(count_w, field_h)
-            y += field_h + 28
+            count_well.Location = Point(count_x, y)
+            count_well.Size = Size(count_w, field_h)
+            count_box.Location = Point(8, 8)
+            count_box.Size = Size(max(48, count_w - 14), 28)
+            clip_round(count_well, 12)
+            y += field_h + 28 + push
             ticket_caption.Location = Point(pad, y)
             y += 26
             price_label.Location = Point(pad, y)
             y += 22
-            place_well(price_well, price_box, pad, y, 220)
-            total_label.Location = Point(pad + 236, y + 12)
+            price_w = max(180, inner - 230)
+            place_well(price_well, price_box, pad, y, price_w)
+            total_label.Location = Point(pad + price_w + 16, y + 12)
             y += field_h + 18
             time_label.Location = Point(pad, y)
             y += 22
-            time_box.Location = Point(pad, y)
-            time_box.Size = Size(min(320, inner), field_h)
+            time_well.Location = Point(pad, y)
+            time_well.Size = Size(inner, field_h)
+            time_box.Location = Point(10, 6)
+            time_box.Size = Size(max(80, inner - 20), 32)
+            clip_round(time_well, 12)
             y += field_h + 20
             option_bar.Location = Point(pad, y)
             option_bar.Size = Size(inner, 48)
             commit_box.Location = Point(16, 14)
             fast_box.Location = Point(168, 14)
             clip_round(option_bar, 14)
-            y += 48 + 28
+            y += 48 + 28 + push
             point_caption.Location = Point(pad, y)
             y += 26
             col = max(96, (inner - gap * 2) // 3)
@@ -520,12 +569,17 @@ def run_native_console(application, *, start=True) -> dict | None:
             negative_button.Size = Size(button_w, 40)
             for button in (save_button, calibrate_button, negative_button):
                 round_button(button)
-            y += 56
-            hint_label.Location = Point(pad, y)
+            if y + 48 > card_h - footer:
+                hint_line.Location = Point(pad, y + 52)
+                hint_label.Location = Point(pad, y + 66)
+                config_card.AutoScroll = True
+                config_card.AutoScrollMinSize = Size(0, y + 120)
+            else:
+                config_card.AutoScroll = False
+                hint_line.Location = Point(pad, card_h - footer)
+                hint_label.Location = Point(pad, card_h - footer + 14)
             hint_label.Size = Size(inner, 40)
-            y += 56
-            config_card.Location = Point(margin, margin)
-            config_card.Size = Size(card_w, min(height - margin * 2, y))
+            hint_line.Size = Size(inner, 1)
             clip_round(config_card, 22)
         finally:
             layout_guard["busy"] = False
@@ -539,25 +593,26 @@ def run_native_console(application, *, start=True) -> dict | None:
             return
         layout_guard["busy"] = True
         try:
-            margin = 8
-            edge = 20
-            inner = width - edge * 2
+            margin = 16
+            card_w = width - margin * 2
+            pad = 22
+            inner = card_w - pad * 2
             gap = 10
-            y = 18
-            status_dot.Location = Point(edge, y + 6)
-            status_label.Location = Point(edge + 22, y)
+            y = 22
+            status_dot.Location = Point(pad, y + 6)
+            status_label.Location = Point(pad + 22, y)
             y += 40
-            message_label.Location = Point(edge, y)
-            message_label.Size = Size(inner, 28)
-            y += 36
-            start_button.Location = Point(edge, y)
+            message_label.Location = Point(pad, y)
+            message_label.Size = Size(inner, 24)
+            y += 34
+            start_button.Location = Point(pad, y)
             start_button.Size = Size(inner, 52)
             round_button(start_button)
             y += 62
-            stop_button.Location = Point(edge, y)
+            stop_button.Location = Point(pad, y)
             stop_button.Size = Size(inner, 40)
             round_button(stop_button)
-            y += 54
+            y += 52
             col = max(96, (inner - gap) // 2)
             grid = (
                 (refresh_button, check_button),
@@ -566,28 +621,35 @@ def run_native_console(application, *, start=True) -> dict | None:
             )
             for row, pair in enumerate(grid):
                 for column, button in enumerate(pair):
-                    button.Location = Point(edge + column * (col + gap), y + row * 48)
+                    button.Location = Point(pad + column * (col + gap), y + row * 48)
                     button.Size = Size(col, 40)
                     round_button(button)
-            y += 48 * 3 + 8
-            timing_caption.Location = Point(edge, y)
+            y += 48 * 3 + 6
+            timing_caption.Location = Point(pad, y)
             y += 24
-            timing_card.Location = Point(edge, y)
-            timing_card.Size = Size(inner, 78)
-            timing_box.Location = Point(14, 10)
-            timing_box.Size = Size(max(40, inner - 28), 58)
+            timing_card.Location = Point(pad, y)
+            timing_card.Size = Size(inner, 72)
+            timing_box.Location = Point(14, 8)
+            timing_box.Size = Size(max(40, inner - 28), 56)
+            timing_empty.Location = Point(14, 26)
             clip_round(timing_card, 14)
-            y += 94
-            log_card.Location = Point(edge, y)
-            log_h = max(140, height - y - margin)
-            log_card.Size = Size(inner, log_h)
-            log_caption.Location = Point(18, 14)
-            log_box.Location = Point(18, 42)
-            log_box.Size = Size(max(40, inner - 36), max(80, log_h - 58))
+            y += 72 + 22
+            action_card.Location = Point(margin, margin)
+            action_card.Size = Size(card_w, y)
+            clip_round(action_card, 22)
+            log_top = margin + y + 12
+            log_h = max(150, height - log_top - margin)
+            log_card.Location = Point(margin, log_top)
+            log_card.Size = Size(card_w, log_h)
+            log_head.Location = Point(0, 0)
+            log_head.Size = Size(card_w, 46)
+            log_caption.Location = Point(18, 13)
+            log_box.Location = Point(16, 58)
+            log_box.Size = Size(max(40, card_w - 32), max(70, log_h - 74))
+            log_empty.Location = Point(18, 62)
             clip_round(log_card, 18)
         finally:
             layout_guard["busy"] = False
-
     layout_left()
     layout_right()
     left.Resize += layout_left
@@ -665,10 +727,12 @@ def run_native_console(application, *, start=True) -> dict | None:
             total_label.Text = "预计总价  未填单价"
 
     def append_log(entry):
+        log_empty.Visible = False
         line = f"{entry.get('time', '')}  {entry.get('text', '')}\r\n"
         log_box.AppendText(line)
         timing = parse_timing_line(entry.get("text") or "")
         if timing:
+            timing_empty.Visible = False
             timing_box.Text = format_timing(timing)
 
     def apply_status(status):
