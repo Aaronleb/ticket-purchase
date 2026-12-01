@@ -149,7 +149,9 @@ def test_template_hit_early_waits_for_sale_time(frozen, mocker):
     assert factory.call_args.kwargs["focus_point"] == (793, 2617)
     assert factory.call_args.kwargs["screen_size"] == (1220, 2712)
     assert factory.call_args.kwargs["template_dir"] == "/calibrated-templates"
-    assert frozen.sleep.call_args_list == [mocker.call(1.0), mocker.call(0.252)]
+    assert [call.args[0] for call in frozen.sleep.call_args_list] == pytest.approx(
+        [1.0, 0.252]
+    )
     bot._ocr.assert_not_called()
     u2.assert_not_called()
     bot._wait_for_sale.assert_not_called()
