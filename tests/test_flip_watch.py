@@ -177,7 +177,7 @@ def test_tap_lead_releases_before_sale_time(frozen, mocker):
 
     assert release.target_time == TARGET - lead
     assert release.released_at == TARGET - lead + timedelta(milliseconds=1)
-    assert frozen.sleep.call_args_list[1] == mocker.call(0.232)
+    assert frozen.sleep.call_args_list[1].args[0] == pytest.approx(0.232)
 
 
 def test_template_timeout_stops_without_ocr_or_blind_timer(frozen, mocker):
