@@ -82,6 +82,14 @@ jobs:
           python -m pytest tests/test_flip_watch.py -q --no-cov *>&1 | Tee-Object -FilePath build/pytest.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # 窗口建不起来就不要打出 zip。Python.NET 3 的枚举和 Decimal 转换错误在这里就会失败。
+      - name: Build the WinForms window and dispose it
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          python -m pytest tests/test_windows_console.py -q -o addopts= *>&1 | Tee-Object -FilePath build/winforms.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build portable package
         shell: pwsh
         run: |
@@ -103,6 +111,7 @@ jobs:
             build/install.log
             build/unittest.log
             build/pytest.log
+            build/winforms.log
             build/build.log
             build/build-run.log
             build/build-error.txt

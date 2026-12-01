@@ -96,7 +96,7 @@ def sale_time_text(value) -> str:
     return text
 
 
-def run_native_console(application, *, start=True) -> None:
+def run_native_console(application, *, start=True) -> dict | None:
     from process_utils import unblock_downloaded_binaries
 
     unblock_downloaded_binaries()
@@ -105,6 +105,9 @@ def run_native_console(application, *, start=True) -> None:
     clr.AddReference("System.Windows.Forms")
     clr.AddReference("System.Drawing")
     from System import DateTime, Decimal
+
+    # Python.NET 3 不会把 int 隐式转成枚举或 Decimal，浮点数也不会再截成整数。
+    # 枚举用枚举成员；NumericUpDown 的值用 Decimal，读回来用 Decimal.ToInt32。
     from System.Drawing import Color, Font, Point, Size
     from System.Windows.Forms import (
         AnchorStyles,
@@ -196,9 +199,9 @@ def run_native_console(application, *, start=True) -> None:
     count_box = NumericUpDown()
     count_box.Location = Point(440, 120)
     count_box.Width = 80
-    # Python.NET 3 不会把 int 隐式转成 Decimal。
     count_box.Minimum = Decimal(1)
     count_box.Maximum = Decimal(6)
+    count_box.Increment = Decimal(1)
 
     def set_ticket_count(value):
         try:
@@ -207,6 +210,12 @@ def run_native_console(application, *, start=True) -> None:
             number = 1
         number = min(6, max(1, number))
         count_box.Value = Decimal(number)
+
+    def read_ticket_count():
+        value = count_box.Value
+        if isinstance(value, int):
+            return value
+        return int(Decimal.ToInt32(value))
 
     set_ticket_count(1)
     left.Controls.Add(count_label)
@@ -323,7 +332,7 @@ def run_native_console(application, *, start=True) -> None:
                 "server_url": server_box.Text.strip(),
                 "device_name": device_box.Text.strip(),
                 "platform_version": version_box.Text.strip(),
-                "ticket_count": int(count_box.Value),
+                "ticket_count": read_ticket_count(),
                 "price": price_box.Text.strip(),
                 "sell_start_time": sale_time_text(time_box.Value),
                 "if_commit_order": bool(commit_box.Checked),
@@ -362,7 +371,7 @@ def run_native_console(application, *, start=True) -> None:
         digits = "".join(ch if ch.isdigit() or ch == "." else " " for ch in raw).split()
         try:
             unit = float(digits[0]) if digits else 0
-            count = int(count_box.Value)
+            count = read_ticket_count()
         except (TypeError, ValueError, IndexError):
             unit = 0
             count = 0
@@ -528,9 +537,15 @@ def run_native_console(application, *, start=True) -> None:
     count_box.ValueChanged += update_total
 
     if not start:
-        # 控件和枚举已经建完。不订阅日志、不进入消息循环，供 Windows 冒烟使用。
-        form.Dispose()
-        return
+        # 走窗口显示后的赋值再销毁。冒烟因此能碰到 Decimal、DateTime 和回读。
+        try:
+            fill_config(application.android_store.load())
+            apply_status(application.status())
+            for entry in application.manager.logs():
+                append_log(entry)
+            return current_config()
+        finally:
+            form.Dispose()
 
     def on_event(event):
         kind = event.get("type")

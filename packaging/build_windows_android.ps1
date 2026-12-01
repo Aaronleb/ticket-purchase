@@ -127,6 +127,8 @@ if (-not $SkipTests) {
     if ($LASTEXITCODE -ne 0) { throw "unittest failed" }
     python -m pytest tests/test_flip_watch.py -q --no-cov
     if ($LASTEXITCODE -ne 0) { throw "pytest failed" }
+    python -m pytest tests/test_windows_console.py -q -o addopts=
+    if ($LASTEXITCODE -ne 0) { throw "WinForms smoke failed" }
 }
 
 Write-Step "Download Node.js $nodeVersion and platform-tools $platformToolsVersion"
