@@ -108,7 +108,8 @@ def run_native_console(application, *, start=True) -> dict | None:
 
     # Python.NET 3 不会把 int 隐式转成枚举或 Decimal，浮点数也不会再截成整数。
     # 枚举用枚举成员；NumericUpDown 的值用 Decimal，读回来用 Decimal.ToInt32。
-    from System.Drawing import Color, Font, FontStyle, Point, Size
+    from System.Drawing import Color, Font, FontStyle, Point, Region, Size
+    from System.Drawing.Drawing2D import GraphicsPath
     from System.Windows.Forms import (
         Application,
         BorderStyle,
@@ -130,6 +131,7 @@ def run_native_console(application, *, start=True) -> dict | None:
         MessageBoxButtons,
         MessageBoxIcon,
         NumericUpDown,
+        Panel,
         ScrollBars,
         SplitContainer,
         TextBox,
@@ -144,8 +146,10 @@ def run_native_console(application, *, start=True) -> dict | None:
                 continue
         raise RuntimeError("系统里没有可用的界面字体")
 
-    font = ui_font(9)
-    title_font = ui_font(16, bold=True)
+    font = ui_font(10)
+    heading_font = ui_font(22, bold=True)
+    status_font = ui_font(18, bold=True)
+    input_font = ui_font(11)
     PAPER = Color.FromArgb(245, 245, 247)
     WHITE = Color.White
     INK = Color.FromArgb(29, 29, 31)
@@ -158,7 +162,34 @@ def run_native_console(application, *, start=True) -> dict | None:
     STOP_BG = Color.FromArgb(255, 241, 240)
     STOP_HOVER = Color.FromArgb(255, 229, 227)
     GREEN = Color.FromArgb(52, 199, 89)
+    FIELD = Color.FromArgb(245, 245, 247)
+    NIGHT = Color.FromArgb(11, 11, 13)
+    NIGHT_TEXT = Color.FromArgb(209, 209, 214)
+    NIGHT_MUTED = Color.FromArgb(174, 174, 178)
     NO_BORDER = getattr(BorderStyle, "None")
+
+    def rounded_region(width, height, radius):
+        radius = int(min(radius, width // 2, height // 2))
+        diameter = radius * 2
+        path = GraphicsPath()
+        path.AddArc(0, 0, diameter, diameter, 180.0, 90.0)
+        path.AddArc(width - diameter, 0, diameter, diameter, 270.0, 90.0)
+        path.AddArc(width - diameter, height - diameter, diameter, diameter, 0.0, 90.0)
+        path.AddArc(0, height - diameter, diameter, diameter, 90.0, 90.0)
+        path.CloseFigure()
+        region = Region(path)
+        path.Dispose()
+        return region
+
+    def clip_round(control, radius):
+        width = control.Width
+        height = control.Height
+        if width < 8 or height < 8:
+            return
+        old = control.Region
+        control.Region = rounded_region(width, height, radius)
+        if old is not None:
+            old.Dispose()
 
     # 必须在创建控件之前调用，否则按钮仍是经典灰色立体样式。
     try:
@@ -172,66 +203,83 @@ def run_native_console(application, *, start=True) -> dict | None:
     form.Font = font
     form.BackColor = PAPER
     form.ForeColor = INK
-    form.ClientSize = Size(1120, 760)
-    form.MinimumSize = Size(1020, 700)
+    form.ClientSize = Size(1180, 820)
+    form.MinimumSize = Size(1080, 760)
     form.StartPosition = FormStartPosition.CenterScreen
     form.FormBorderStyle = FormBorderStyle.Sizable
 
     split = SplitContainer()
-    # 先给出足够的宽度再设分隔条。默认宽度大约 150，直接写 680 会抛异常。
-    split.Size = Size(1080, 720)
-    split.SplitterDistance = 680
-    split.SplitterWidth = 12
+    # 先给出足够的宽度再设分隔条。默认宽度大约 150，直接写 740 会抛异常。
+    split.Size = Size(1160, 780)
+    split.SplitterDistance = 740
+    split.SplitterWidth = 16
     split.BackColor = PAPER
     split.BorderStyle = NO_BORDER
     split.Dock = DockStyle.Fill
-    split.Panel1MinSize = 460
-    split.Panel2MinSize = 340
+    split.Panel1MinSize = 560
+    split.Panel2MinSize = 360
     form.Controls.Add(split)
     left = split.Panel1
     right = split.Panel2
-    left.BackColor = WHITE
-    right.BackColor = WHITE
+    left.BackColor = PAPER
+    right.BackColor = PAPER
 
-    def add_label(parent, text, caption_font=None, color=INK):
+    config_card = Panel()
+    config_card.BackColor = WHITE
+    left.Controls.Add(config_card)
+    timing_card = Panel()
+    timing_card.BackColor = WHITE
+    right.Controls.Add(timing_card)
+    log_card = Panel()
+    log_card.BackColor = NIGHT
+    right.Controls.Add(log_card)
+    option_bar = Panel()
+    option_bar.BackColor = FIELD
+    config_card.Controls.Add(option_bar)
+
+    def add_label(parent, text, caption_font=None, color=INK, back=WHITE):
         label = Label()
         label.Text = text
         label.AutoSize = True
         label.Font = caption_font or font
         label.ForeColor = color
-        label.BackColor = WHITE
+        label.BackColor = back
         parent.Controls.Add(label)
         return label
 
-    def style_input(box):
-        box.BorderStyle = BorderStyle.FixedSingle
+    def add_well(parent):
+        well = Panel()
+        well.Height = 44
+        well.BackColor = FIELD
+        box = TextBox()
+        box.BorderStyle = NO_BORDER
         box.BackColor = FIELD
         box.ForeColor = INK
+        box.Font = input_font
+        well.Controls.Add(box)
+        parent.Controls.Add(well)
+        return well, box
 
-    def add_textbox(parent):
-        box = TextBox()
-        style_input(box)
-        parent.Controls.Add(box)
-        return box
-
-    heading = add_label(left, "安卓配置", title_font, INK)
-    server_label = add_label(left, "Appium 服务地址", color=MUTED)
-    server_box = add_textbox(left)
-    device_caption = add_label(left, "连接", color=SOFT)
-    device_label = add_label(left, "设备名", color=MUTED)
-    version_label = add_label(left, "Android 版本", color=MUTED)
-    count_label = add_label(left, "购票数量", color=MUTED)
+    heading = add_label(config_card, "安卓配置", heading_font, INK)
+    server_label = add_label(config_card, "Appium 服务地址", color=MUTED)
+    server_well, server_box = add_well(config_card)
+    device_caption = add_label(config_card, "连接", color=SOFT)
+    device_label = add_label(config_card, "设备名", color=MUTED)
+    version_label = add_label(config_card, "Android 版本", color=MUTED)
+    count_label = add_label(config_card, "购票数量", color=MUTED)
     device_box = ComboBox()
     device_box.DropDownStyle = ComboBoxStyle.DropDown
     device_box.FlatStyle = FlatStyle.Flat
     device_box.BackColor = FIELD
     device_box.ForeColor = INK
-    left.Controls.Add(device_box)
-    version_box = add_textbox(left)
+    device_box.Font = input_font
+    config_card.Controls.Add(device_box)
+    version_well, version_box = add_well(config_card)
     count_box = NumericUpDown()
     count_box.BorderStyle = BorderStyle.FixedSingle
     count_box.BackColor = FIELD
     count_box.ForeColor = INK
+    count_box.Font = input_font
     count_box.Minimum = Decimal(1)
     count_box.Maximum = Decimal(6)
     count_box.Increment = Decimal(1)
@@ -251,46 +299,51 @@ def run_native_console(application, *, start=True) -> dict | None:
         return int(Decimal.ToInt32(value))
 
     set_ticket_count(1)
-    left.Controls.Add(count_box)
+    config_card.Controls.Add(count_box)
 
-    ticket_caption = add_label(left, "票档", color=SOFT)
-    price_label = add_label(left, "票档单价", color=MUTED)
-    price_box = add_textbox(left)
-    total_label = add_label(left, "预计总价  未填单价", color=MUTED)
-    time_label = add_label(left, "抢购时间（北京时间）", color=MUTED)
+    ticket_caption = add_label(config_card, "票档", color=SOFT)
+    price_label = add_label(config_card, "票档单价", color=MUTED)
+    price_well, price_box = add_well(config_card)
+    total_label = add_label(config_card, "预计总价  未填单价", color=MUTED)
+    time_label = add_label(config_card, "抢购时间（北京时间）", color=MUTED)
     time_box = DateTimePicker()
     time_box.Format = DateTimePickerFormat.Custom
     time_box.CustomFormat = "yyyy-MM-dd HH:mm:ss"
     time_box.ShowUpDown = True
-    time_box.Font = font
-    left.Controls.Add(time_box)
+    time_box.Font = input_font
+    time_box.CalendarFont = input_font
+    config_card.Controls.Add(time_box)
 
     commit_box = CheckBox()
     commit_box.Text = "自动提交"
     commit_box.AutoSize = True
-    commit_box.BackColor = WHITE
+    commit_box.BackColor = FIELD
     commit_box.ForeColor = INK
+    commit_box.Font = font
     fast_box = CheckBox()
     fast_box.Text = "极速模式"
     fast_box.AutoSize = True
     fast_box.Checked = True
-    fast_box.BackColor = WHITE
+    fast_box.BackColor = FIELD
     fast_box.ForeColor = INK
-    left.Controls.Add(commit_box)
-    left.Controls.Add(fast_box)
+    fast_box.Font = font
+    option_bar.Controls.Add(commit_box)
+    option_bar.Controls.Add(fast_box)
 
-    point_caption = add_label(left, "坐标", color=SOFT)
-    buy_label = add_label(left, "立即购票", color=MUTED)
-    confirm_label = add_label(left, "确定", color=MUTED)
-    submit_label = add_label(left, "立即提交", color=MUTED)
-    buy_box = add_textbox(left)
-    confirm_box = add_textbox(left)
-    submit_box = add_textbox(left)
+    point_caption = add_label(config_card, "坐标", color=SOFT)
+    buy_label = add_label(config_card, "立即购票", color=MUTED)
+    confirm_label = add_label(config_card, "确定", color=MUTED)
+    submit_label = add_label(config_card, "立即提交", color=MUTED)
+    buy_well, buy_box = add_well(config_card)
+    confirm_well, confirm_box = add_well(config_card)
+    submit_well, submit_box = add_well(config_card)
+
+    button_kinds = {}
 
     def make_button(parent, text, kind):
         button = Button()
         button.Text = text
-        button.Font = ui_font(9 if kind == "outline" else 10, bold=(kind == "primary"))
+        button.Font = ui_font(13 if kind == "primary" else 10, bold=(kind == "primary"))
         button.FlatStyle = FlatStyle.Flat
         button.UseVisualStyleBackColor = False
         button.Cursor = Cursors.Hand
@@ -298,7 +351,7 @@ def run_native_console(application, *, start=True) -> dict | None:
         button.FlatAppearance.BorderSize = 1 if kind == "outline" else 0
         palette = {
             "primary": (BLUE, Color.White, BLUE_HOVER, Color.FromArgb(210, 210, 215), Color.White),
-            "stop": (STOP_BG, RED_DARK, STOP_HOVER, FIELD, SOFT),
+            "stop": (STOP_BG, RED_DARK, STOP_HOVER, Color.FromArgb(233, 233, 238), SOFT),
             "outline": (WHITE, INK, FIELD, FIELD, SOFT),
         }
         back, fore, hover, disabled_back, disabled_fore = palette[kind]
@@ -312,18 +365,23 @@ def run_native_console(application, *, start=True) -> dict | None:
 
         button.EnabledChanged += paint
         paint(None, None)
+        button_kinds[button] = kind
         parent.Controls.Add(button)
         return button
 
-    save_button = make_button(left, "保存配置", "outline")
-    calibrate_button = make_button(left, "采集当前页坐标", "outline")
-    negative_button = make_button(left, "采集已预约模板", "outline")
-    hint_label = add_label(left, "请先在手机大麦 App 中登录并完成预约，停在目标详情页。", color=MUTED)
+    save_button = make_button(config_card, "保存配置", "outline")
+    calibrate_button = make_button(config_card, "采集当前页坐标", "outline")
+    negative_button = make_button(config_card, "采集已预约模板", "outline")
+    hint_label = add_label(
+        config_card,
+        "请先在手机大麦 App 中登录并完成预约，停在目标详情页。",
+        color=MUTED,
+    )
     hint_label.AutoSize = False
 
-    status_dot = add_label(right, "●", color=GREEN)
-    status_label = add_label(right, "就绪", title_font, INK)
-    message_label = add_label(right, "连接手机后即可开始", color=MUTED)
+    status_dot = add_label(right, "●", color=GREEN, back=PAPER)
+    status_label = add_label(right, "就绪", status_font, INK, PAPER)
+    message_label = add_label(right, "连接手机后即可开始", color=MUTED, back=PAPER)
     message_label.AutoSize = False
 
     start_button = make_button(right, "开始安卓抢票", "primary")
@@ -336,116 +394,139 @@ def run_native_console(application, *, start=True) -> dict | None:
     performance_button = make_button(right, "设备性能测试", "outline")
     prewarm_button = make_button(right, "预热票档页", "outline")
 
-    timing_caption = add_label(right, "本次耗时", color=SOFT)
+    timing_caption = add_label(right, "本次耗时", color=SOFT, back=PAPER)
     timing_box = TextBox()
     timing_box.Multiline = True
     timing_box.ReadOnly = True
     timing_box.ScrollBars = ScrollBars.Vertical
-    timing_box.BorderStyle = BorderStyle.FixedSingle
-    timing_box.BackColor = FIELD
+    timing_box.BorderStyle = NO_BORDER
+    timing_box.BackColor = WHITE
     timing_box.ForeColor = INK
-    right.Controls.Add(timing_box)
+    timing_box.Font = font
+    timing_card.Controls.Add(timing_box)
 
-    log_caption = add_label(right, "运行日志", color=SOFT)
+    log_caption = add_label(log_card, "运行日志", color=NIGHT_MUTED, back=NIGHT)
     log_box = TextBox()
     log_box.Multiline = True
     log_box.ReadOnly = True
     log_box.ScrollBars = ScrollBars.Vertical
-    log_box.BorderStyle = BorderStyle.FixedSingle
-    log_box.BackColor = FIELD
-    log_box.ForeColor = INK
+    log_box.BorderStyle = NO_BORDER
+    log_box.BackColor = NIGHT
+    log_box.ForeColor = NIGHT_TEXT
     try:
-        log_box.Font = Font("Consolas", 9)
+        log_box.Font = Font("Consolas", 10)
     except Exception:
         log_box.Font = font
-    right.Controls.Add(log_box)
+    log_card.Controls.Add(log_box)
 
     layout_guard = {"busy": False}
+    field_h = 44
+
+    def place_well(well, box, x, y, width):
+        well.Visible = True
+        well.Location = Point(x, y)
+        well.Size = Size(width, field_h)
+        box.Location = Point(12, 10)
+        box.Width = max(24, width - 24)
+        clip_round(well, 12)
+
+    def round_button(button):
+        kind = button_kinds.get(button)
+        radius = button.Height // 2 if kind in ("primary", "stop") else 12
+        clip_round(button, radius)
 
     def layout_left(_sender=None, _args=None):
         if layout_guard["busy"]:
             return
         width = left.ClientSize.Width
-        if width < 320:
+        height = left.ClientSize.Height
+        if width < 360 or height < 240:
             return
         layout_guard["busy"] = True
         try:
-            margin = 28
-            inner = width - margin * 2
+            margin = 16
+            card_w = width - margin * 2
+            pad = 32
+            inner = card_w - pad * 2
             gap = 14
-            y = 22
-            heading.Location = Point(margin, y)
-            y = 64
+            y = 28
+            heading.Location = Point(pad, y)
+            y = 78
             if server_box.Visible:
                 server_label.Visible = True
-                server_label.Location = Point(margin, y)
+                server_well.Visible = True
+                server_label.Location = Point(pad, y)
                 y += 22
-                server_box.Location = Point(margin, y)
-                server_box.Width = inner
-                y += 42
+                place_well(server_well, server_box, pad, y, inner)
+                y += field_h + 22
             else:
                 server_label.Visible = False
-            device_caption.Location = Point(margin, y)
-            y += 24
-            count_w = 88
-            version_w = 128
-            device_w = max(120, inner - count_w - version_w - gap * 2)
-            version_x = margin + device_w + gap
+                server_well.Visible = False
+            device_caption.Location = Point(pad, y)
+            y += 26
+            count_w = 96
+            version_w = 140
+            device_w = max(140, inner - count_w - version_w - gap * 2)
+            version_x = pad + device_w + gap
             count_x = version_x + version_w + gap
-            device_label.Location = Point(margin, y)
+            device_label.Location = Point(pad, y)
             version_label.Location = Point(version_x, y)
             count_label.Location = Point(count_x, y)
             y += 22
-            device_box.Location = Point(margin, y)
-            device_box.Width = device_w
-            version_box.Location = Point(version_x, y)
-            version_box.Width = version_w
+            device_box.Location = Point(pad, y)
+            device_box.Size = Size(device_w, field_h)
+            place_well(version_well, version_box, version_x, y, version_w)
             count_box.Location = Point(count_x, y)
-            count_box.Width = count_w
-            y += 46
-            ticket_caption.Location = Point(margin, y)
-            y += 24
-            price_label.Location = Point(margin, y)
+            count_box.Size = Size(count_w, field_h)
+            y += field_h + 28
+            ticket_caption.Location = Point(pad, y)
+            y += 26
+            price_label.Location = Point(pad, y)
             y += 22
-            price_box.Location = Point(margin, y)
-            price_box.Width = 180
-            total_label.Location = Point(margin + 196, y + 4)
-            y += 46
-            time_label.Location = Point(margin, y)
+            place_well(price_well, price_box, pad, y, 220)
+            total_label.Location = Point(pad + 236, y + 12)
+            y += field_h + 18
+            time_label.Location = Point(pad, y)
             y += 22
-            time_box.Location = Point(margin, y)
-            time_box.Width = min(280, inner)
-            y += 46
-            commit_box.Location = Point(margin, y)
-            fast_box.Location = Point(margin + 148, y)
-            y += 42
-            point_caption.Location = Point(margin, y)
-            y += 24
-            col = max(80, (inner - gap * 2) // 3)
-            buy_x = margin
-            confirm_x = margin + col + gap
-            submit_x = margin + (col + gap) * 2
+            time_box.Location = Point(pad, y)
+            time_box.Size = Size(min(320, inner), field_h)
+            y += field_h + 20
+            option_bar.Location = Point(pad, y)
+            option_bar.Size = Size(inner, 48)
+            commit_box.Location = Point(16, 14)
+            fast_box.Location = Point(168, 14)
+            clip_round(option_bar, 14)
+            y += 48 + 28
+            point_caption.Location = Point(pad, y)
+            y += 26
+            col = max(96, (inner - gap * 2) // 3)
+            buy_x = pad
+            confirm_x = pad + col + gap
+            submit_x = pad + (col + gap) * 2
             buy_label.Location = Point(buy_x, y)
             confirm_label.Location = Point(confirm_x, y)
             submit_label.Location = Point(submit_x, y)
             y += 22
-            buy_box.Location = Point(buy_x, y)
-            buy_box.Width = col
-            confirm_box.Location = Point(confirm_x, y)
-            confirm_box.Width = col
-            submit_box.Location = Point(submit_x, y)
-            submit_box.Width = col
-            y += 48
+            place_well(buy_well, buy_box, buy_x, y, col)
+            place_well(confirm_well, confirm_box, confirm_x, y, col)
+            place_well(submit_well, submit_box, submit_x, y, col)
+            y += field_h + 22
             button_w = max(96, (inner - gap * 2) // 3)
-            save_button.Location = Point(margin, y)
-            save_button.Size = Size(button_w, 36)
-            calibrate_button.Location = Point(margin + button_w + gap, y)
-            calibrate_button.Size = Size(button_w, 36)
-            negative_button.Location = Point(margin + (button_w + gap) * 2, y)
-            negative_button.Size = Size(button_w, 36)
-            y += 52
-            hint_label.Location = Point(margin, y)
+            save_button.Location = Point(pad, y)
+            save_button.Size = Size(button_w, 40)
+            calibrate_button.Location = Point(pad + button_w + gap, y)
+            calibrate_button.Size = Size(button_w, 40)
+            negative_button.Location = Point(pad + (button_w + gap) * 2, y)
+            negative_button.Size = Size(button_w, 40)
+            for button in (save_button, calibrate_button, negative_button):
+                round_button(button)
+            y += 56
+            hint_label.Location = Point(pad, y)
             hint_label.Size = Size(inner, 40)
+            y += 56
+            config_card.Location = Point(margin, margin)
+            config_card.Size = Size(card_w, min(height - margin * 2, y))
+            clip_round(config_card, 22)
         finally:
             layout_guard["busy"] = False
 
@@ -454,27 +535,30 @@ def run_native_console(application, *, start=True) -> dict | None:
             return
         width = right.ClientSize.Width
         height = right.ClientSize.Height
-        if width < 260 or height < 240:
+        if width < 280 or height < 280:
             return
         layout_guard["busy"] = True
         try:
-            margin = 28
-            inner = width - margin * 2
+            margin = 8
+            edge = 20
+            inner = width - edge * 2
             gap = 10
-            y = 24
-            status_dot.Location = Point(margin, y + 6)
-            status_label.Location = Point(margin + 20, y)
-            y += 36
-            message_label.Location = Point(margin, y)
-            message_label.Size = Size(inner, 32)
+            y = 18
+            status_dot.Location = Point(edge, y + 6)
+            status_label.Location = Point(edge + 22, y)
             y += 40
-            start_button.Location = Point(margin, y)
-            start_button.Size = Size(inner, 44)
+            message_label.Location = Point(edge, y)
+            message_label.Size = Size(inner, 28)
+            y += 36
+            start_button.Location = Point(edge, y)
+            start_button.Size = Size(inner, 52)
+            round_button(start_button)
+            y += 62
+            stop_button.Location = Point(edge, y)
+            stop_button.Size = Size(inner, 40)
+            round_button(stop_button)
             y += 54
-            stop_button.Location = Point(margin, y)
-            stop_button.Size = Size(inner, 36)
-            y += 52
-            col = max(80, (inner - gap) // 2)
+            col = max(96, (inner - gap) // 2)
             grid = (
                 (refresh_button, check_button),
                 (sync_button, network_button),
@@ -482,18 +566,25 @@ def run_native_console(application, *, start=True) -> dict | None:
             )
             for row, pair in enumerate(grid):
                 for column, button in enumerate(pair):
-                    button.Location = Point(margin + column * (col + gap), y + row * 42)
-                    button.Size = Size(col, 34)
-            y += 42 * 3 + 8
-            timing_caption.Location = Point(margin, y)
-            y += 22
-            timing_box.Location = Point(margin, y)
-            timing_box.Size = Size(inner, 72)
-            y += 84
-            log_caption.Location = Point(margin, y)
-            y += 22
-            log_box.Location = Point(margin, y)
-            log_box.Size = Size(inner, max(120, height - y - margin))
+                    button.Location = Point(edge + column * (col + gap), y + row * 48)
+                    button.Size = Size(col, 40)
+                    round_button(button)
+            y += 48 * 3 + 8
+            timing_caption.Location = Point(edge, y)
+            y += 24
+            timing_card.Location = Point(edge, y)
+            timing_card.Size = Size(inner, 78)
+            timing_box.Location = Point(14, 10)
+            timing_box.Size = Size(max(40, inner - 28), 58)
+            clip_round(timing_card, 14)
+            y += 94
+            log_card.Location = Point(edge, y)
+            log_h = max(140, height - y - margin)
+            log_card.Size = Size(inner, log_h)
+            log_caption.Location = Point(18, 14)
+            log_box.Location = Point(18, 42)
+            log_box.Size = Size(max(40, inner - 36), max(80, log_h - 58))
+            clip_round(log_card, 18)
         finally:
             layout_guard["busy"] = False
 
@@ -554,6 +645,7 @@ def run_native_console(application, *, start=True) -> dict | None:
         managed = bool(application.status().get("managed_appium"))
         server_box.Visible = not managed
         server_label.Visible = not managed
+        server_well.Visible = not managed
         layout_left()
 
     def update_total(*_args):
