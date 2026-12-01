@@ -29,6 +29,8 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
+from process_utils import no_window_kwargs
+
 try:
     from .config import Config
     from .sale_clock import (
@@ -185,6 +187,7 @@ class DamaiBot:
         return subprocess.run(
             ["adb", "-s", self.config.device_name, *args],
             capture_output=True, text=True, timeout=timeout,
+            **no_window_kwargs(),
         )
 
     def _adb_direct(self, *args, timeout=30):
@@ -196,6 +199,7 @@ class DamaiBot:
         return subprocess.run(
             ["adb", "-s", self.config.device_name, *args],
             capture_output=True, text=True, timeout=timeout,
+            **no_window_kwargs(),
         )
 
     def _adb_size(self, refresh=False):
@@ -520,6 +524,7 @@ class DamaiBot:
             subprocess.run(
                 ["adb", "-s", self.config.device_name, "exec-out", "screencap", "-p"],
                 stdout=handle, timeout=30,
+                **no_window_kwargs(),
             )
         return path
 
@@ -535,6 +540,7 @@ class DamaiBot:
             result = subprocess.run(
                 [sys.executable, str(OCR_TOOL), screenshot],
                 capture_output=True, text=True, timeout=60,
+                **no_window_kwargs(),
             )
         except (OSError, subprocess.SubprocessError) as exc:
             print(f"OCR 不可用：{exc}")

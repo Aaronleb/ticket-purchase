@@ -11,6 +11,8 @@ import shutil
 import statistics
 import subprocess
 
+from process_utils import no_window_kwargs
+
 
 PING_HOSTS = ("detail.damai.cn", "mtop.damai.cn")
 
@@ -250,6 +252,7 @@ class AndroidDiagnostics:
                 errors="replace",
                 timeout=timeout or self.timeout,
                 check=False,
+                **no_window_kwargs(),
             )
         except subprocess.TimeoutExpired:
             return "", "命令超时"

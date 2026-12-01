@@ -9,6 +9,8 @@ import time
 from collections import deque
 from pathlib import Path
 
+from process_utils import background_popen_kwargs, no_window_kwargs
+
 
 class TaskError(RuntimeError):
     pass
@@ -115,7 +117,7 @@ class ProcessManager:
                     encoding="utf-8",
                     errors="replace",
                     bufsize=1,
-                    start_new_session=True,
+                    **background_popen_kwargs(),
                 )
             except (OSError, ValueError) as exc:
                 self._task = task
@@ -173,6 +175,7 @@ class ProcessManager:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 check=False,
+                **no_window_kwargs(),
             )
             return
         try:

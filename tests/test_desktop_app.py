@@ -102,6 +102,17 @@ class DesktopAppTests(unittest.TestCase):
                 Path("/local/appdata") / "DamaiAndroid",
             )
 
+    def test_bundled_webview_runtime_is_used_on_windows(self):
+        runtime = self.root / "runtime" / "webview2"
+        runtime.mkdir(parents=True)
+        (runtime / "msedgewebview2.exe").write_text("", encoding="utf-8")
+        webview = ModuleType("webview")
+        webview.settings = {}
+        with patch.object(desktop_app, "IS_WINDOWS", True):
+            path = desktop_app.configure_bundled_webview(webview, self.root)
+        self.assertEqual(path, str(runtime))
+        self.assertEqual(webview.settings["WEBVIEW2_RUNTIME_PATH"], str(runtime))
+
     def test_self_check_reports_missing_runtime(self):
         with patch("builtins.print") as printer:
             code = desktop_app.run_self_check(self.root)

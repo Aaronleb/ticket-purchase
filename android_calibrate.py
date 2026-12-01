@@ -13,6 +13,7 @@ import tempfile
 from pathlib import Path
 
 from config_store import ConfigError
+from process_utils import no_window_kwargs
 
 
 # 详情页底栏容器：OCR 找不到按钮文字时的后备定位手段
@@ -32,6 +33,7 @@ def _adb(device: str, *args: str, timeout: int = 30) -> subprocess.CompletedProc
         capture_output=True,
         text=True,
         timeout=timeout,
+        **no_window_kwargs(),
     )
 
 
@@ -105,6 +107,7 @@ def _capture_screen(device: str) -> str:
             ["adb", "-s", device, "exec-out", "screencap", "-p"],
             stdout=output,
             timeout=30,
+            **no_window_kwargs(),
         )
     if capture.returncode != 0:
         raise ConfigError("截图失败，请确认手机亮屏且 USB 调试正常")

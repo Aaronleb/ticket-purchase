@@ -68,7 +68,7 @@ powershell -ExecutionPolicy Bypass -File packaging\build_windows_android.ps1
 
 打包脚本会清空开发机残留：产物中不包含 `config.json`、`config.jsonc`、`damai_cookies.pkl`、校准模板、日志或 `.runtime`，首次启动就是空配置。构建和验证阶段都会检查，一旦发现残留会直接失败。已经使用过的旧版本不会被清空，需要重置时手动删除 `%LOCALAPPDATA%\DamaiAndroid`。
 
-- 窗口由系统 WebView2 渲染：Windows 11 已内置，Windows 10 可能需安装 Microsoft Edge WebView2 Runtime。
+- 窗口使用包内固定版本 WebView2 渲染，不打开系统浏览器，也不要求本机安装 Edge。
 - 程序未做代码签名，首次运行可能触发 SmartScreen，需要选择“更多信息 → 仍要运行”。
 - 工作流会从最终 zip 隔离启动应用，验证控制台、内置 Appium 和安卓配置接口可用，不连接真机、不执行真实抢票。
 - 关闭窗口会停止抢票任务、控制台和内置 Appium。

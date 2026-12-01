@@ -7,6 +7,8 @@ import subprocess
 import sys
 from urllib.request import Request, urlopen
 
+from process_utils import no_window_kwargs
+
 
 class AndroidEnvironment:
     def __init__(self, timeout: float = 3):
@@ -125,6 +127,7 @@ class AndroidEnvironment:
             errors="replace",
             timeout=self.timeout,
             check=False,
+            **no_window_kwargs(),
         )
 
     def _check_device(self, adb: str, device_name: str) -> tuple[dict, bool]:

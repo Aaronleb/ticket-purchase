@@ -9,6 +9,19 @@ def test_background_popen_kwargs_uses_posix_process_group():
         assert process_utils.background_popen_kwargs() == {"start_new_session": True}
 
 
+def test_no_window_kwargs_is_empty_off_windows():
+    with patch("process_utils.os.name", "posix"):
+        assert process_utils.no_window_kwargs() == {}
+
+
+def test_no_window_kwargs_hides_windows_console():
+    with patch("process_utils.os.name", "nt"):
+        options = process_utils.no_window_kwargs()
+    assert options["creationflags"] & getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    if hasattr(subprocess, "STARTUPINFO"):
+        assert options["startupinfo"].wShowWindow == subprocess.SW_HIDE
+
+
 def test_background_popen_kwargs_hides_windows_console():
     with patch("process_utils.os.name", "nt"):
         options = process_utils.background_popen_kwargs()

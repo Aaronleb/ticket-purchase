@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import re
 import subprocess
+
+from process_utils import no_window_kwargs
 import threading
 import time
 
@@ -83,6 +85,7 @@ class ActivityWatcher:
             stderr=subprocess.DEVNULL,
             text=True,
             bufsize=1,
+            **no_window_kwargs(),
         )
 
     def start(self) -> bool:

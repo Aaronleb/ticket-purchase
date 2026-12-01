@@ -23,6 +23,8 @@ import subprocess
 import time
 import uuid
 
+from process_utils import background_popen_kwargs
+
 
 class AdbSessionError(RuntimeError):
     """常驻 adb 会话不可用。"""
@@ -50,7 +52,7 @@ class PtyTransport:
             self._proc = subprocess.Popen(
                 [adb, "-s", device, "shell"],
                 stdin=slave, stdout=slave, stderr=slave,
-                start_new_session=True,
+                **background_popen_kwargs(),
             )
         finally:
             os.close(slave)

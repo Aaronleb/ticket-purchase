@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+from process_utils import background_popen_kwargs, no_window_kwargs
+
 
 def available_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -81,7 +83,7 @@ class AppiumService:
                     stdout=self._log_handle,
                     stderr=subprocess.STDOUT,
                     env=environment,
-                    start_new_session=True,
+                    **background_popen_kwargs(),
                 )
             except OSError as exc:
                 self._close_log()
@@ -141,6 +143,7 @@ class AppiumService:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
+            **no_window_kwargs(),
         )
         try:
             proc.wait(timeout=6)

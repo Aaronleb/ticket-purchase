@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from config_store import ConfigError
+from process_utils import no_window_kwargs
 
 OCR_TOOL = Path(__file__).resolve().parent / "tools" / "damai_ocr"
 SKU_MARKER = "NcovSkuActivity"
@@ -28,6 +29,7 @@ def _adb(device: str, *args: str, timeout: float = 15.0) -> subprocess.Completed
         capture_output=True,
         text=True,
         timeout=timeout,
+        **no_window_kwargs(),
     )
 
 
@@ -75,12 +77,14 @@ def _ocr_rows(device: str) -> list[tuple[int, int, str]]:
                 ["adb", "-s", device, "exec-out", "screencap", "-p"],
                 stdout=output,
                 timeout=30,
+                **no_window_kwargs(),
             )
         result = subprocess.run(
             [sys.executable, str(OCR_TOOL), str(path)],
             capture_output=True,
             text=True,
             timeout=120,
+            **no_window_kwargs(),
         )
         rows = []
         for line in result.stdout.splitlines():

@@ -188,6 +188,9 @@ def run_self_check(resources: Path) -> int:
             str(Path(__file__).resolve().parent / "static" / "index.html"),
         ),
     ]
+    if IS_WINDOWS and getattr(sys, "frozen", False):
+        webview_runtime = resources / "runtime" / "webview2" / "msedgewebview2.exe"
+        checks.append(("webview2", webview_runtime.is_file(), str(webview_runtime)))
     try:
         import webview
 
@@ -278,6 +281,27 @@ def install_window_close_guard(window) -> None:
     window.events.closing += close_when_loaded
 
 
+def bundled_webview_runtime(resource_root: Path | None = None) -> Path | None:
+    """包内固定版本 WebView2。存在时窗口不使用系统 Edge 或已安装的浏览器。"""
+    if not IS_WINDOWS:
+        return None
+    root = resource_root or default_resource_root()
+    runtime = root / "runtime" / "webview2"
+    if (runtime / "msedgewebview2.exe").is_file():
+        return runtime
+    return None
+
+
+def configure_bundled_webview(webview_module, resource_root: Path | None = None) -> str | None:
+    runtime = bundled_webview_runtime(resource_root)
+    if runtime is None:
+        return None
+    settings = getattr(webview_module, "settings", None)
+    if isinstance(settings, dict):
+        settings["WEBVIEW2_RUNTIME_PATH"] = str(runtime)
+    return str(runtime)
+
+
 def run_console(server, url: str, show_window: bool, webview_module=None) -> None:
     server_thread = None
     window = None
@@ -307,6 +331,7 @@ def run_console(server, url: str, show_window: bool, webview_module=None) -> Non
             return
         if webview_module is None:
             import webview as webview_module
+        configure_bundled_webview(webview_module)
         window = webview_module.create_window(
             "大麦安卓抢票",
             url,

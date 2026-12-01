@@ -5,12 +5,29 @@ import signal
 import subprocess
 
 
+def no_window_kwargs() -> dict:
+    """Stop Windows from opening a console for adb.exe, node.exe and taskkill.
+
+    A windowed PyInstaller app has no console. Each console-subsystem child
+    otherwise allocates a new black window for the life of that process.
+    """
+    if os.name != "nt":
+        return {}
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    startupinfo_type = getattr(subprocess, "STARTUPINFO", None)
+    if startupinfo_type is None:
+        return {"creationflags": creationflags}
+    startupinfo = startupinfo_type()
+    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startupinfo.wShowWindow = subprocess.SW_HIDE
+    return {"creationflags": creationflags, "startupinfo": startupinfo}
+
+
 def background_popen_kwargs() -> dict:
     if os.name == "nt":
-        return {
-            "creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-        }
+        kwargs = no_window_kwargs()
+        kwargs["creationflags"] |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        return kwargs
     return {"start_new_session": True}
 
 
@@ -24,6 +41,7 @@ def terminate_process_tree(proc, timeout: float = 4) -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
+            **no_window_kwargs(),
         )
     else:
         try:

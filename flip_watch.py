@@ -17,6 +17,8 @@ import threading
 import time
 from pathlib import Path
 
+from process_utils import no_window_kwargs
+
 
 FLIP_KEYWORDS = ("立即预订", "立即购票", "立即购买")
 # 裁剪屏幕底部条带感知翻转（底栏固定在底部区域）
@@ -39,6 +41,7 @@ def _spawn_daemon(ocr_tool: Path):
         proc = subprocess.Popen(
             [sys.executable, str(ocr_tool), "--daemon"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            **no_window_kwargs(),
         )
         first = proc.stdout.readline().strip()
         if proc.poll() is not None or first != "READY":
@@ -104,6 +107,7 @@ def _oneshot_texts(crop_path: str, ocr_tool: Path) -> list[str]:
         result = subprocess.run(
             [sys.executable, str(ocr_tool), crop_path],
             capture_output=True, text=True, timeout=OCR_TIMEOUT,
+            **no_window_kwargs(),
         )
     except (OSError, subprocess.SubprocessError):
         return []

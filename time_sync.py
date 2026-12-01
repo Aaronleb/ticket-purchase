@@ -14,6 +14,8 @@ import statistics
 import struct
 import subprocess
 import time
+
+from process_utils import no_window_kwargs
 from email.utils import parsedate_to_datetime
 from urllib.request import Request, urlopen
 
@@ -122,6 +124,7 @@ def measure_phone_offset(device: str, timeout: int = 10) -> float:
         capture_output=True,
         text=True,
         timeout=timeout,
+        **no_window_kwargs(),
     )
     result.check_returncode()
     phone_epoch = float(result.stdout.strip())

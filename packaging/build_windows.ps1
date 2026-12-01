@@ -68,6 +68,9 @@ $PlatformToolsVersion = Get-Dependency "PLATFORM_TOOLS_WINDOWS_VERSION"
 $PlatformToolsChecksum = Get-Dependency "PLATFORM_TOOLS_WINDOWS_SHA256"
 $AppiumVersion = Get-Dependency "APPIUM_VERSION"
 $UiAutomator2Version = Get-Dependency "UIAUTOMATOR2_VERSION"
+$WebViewVersion = Get-Dependency "WEBVIEW2_VERSION"
+$WebViewUrl = Get-Dependency "WEBVIEW2_X64_URL"
+$WebViewSha = Get-Dependency "WEBVIEW2_X64_SHA256"
 $ScrcpyVersion = Get-Dependency "SCRCPY_VERSION"
 $ScrcpyChecksum = Get-Dependency "SCRCPY_SERVER_SHA256"
 
@@ -118,6 +121,19 @@ Expand-Archive -LiteralPath $NodeArchive -DestinationPath $Runtime
 Move-Item (Join-Path $Runtime "node-v$NodeVersion-win-x64") (Join-Path $Runtime "node")
 Expand-Archive -LiteralPath $AndroidArchive -DestinationPath $Runtime
 Move-Item (Join-Path $Runtime "platform-tools") (Join-Path $Runtime "android-platform-tools")
+
+$WebViewCab = Join-Path $Downloads "Microsoft.WebView2.FixedVersionRuntime.$WebViewVersion.x64.cab"
+Get-Download $WebViewUrl $WebViewCab $WebViewSha
+$WebViewExtract = Join-Path $Build "webview2-extract"
+Remove-Item $WebViewExtract -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $WebViewExtract | Out-Null
+& expand.exe $WebViewCab -F:* $WebViewExtract
+if ($LASTEXITCODE -ne 0) { throw "展开 WebView2 失败" }
+$WebViewExe = Get-ChildItem -LiteralPath $WebViewExtract -Filter msedgewebview2.exe -Recurse | Select-Object -First 1
+if (-not $WebViewExe) { throw "WebView2 包内没有 msedgewebview2.exe" }
+$WebViewDest = Join-Path $Runtime "webview2"
+New-Item -ItemType Directory -Force -Path $WebViewDest | Out-Null
+Copy-Item -Path (Join-Path $WebViewExe.Directory.FullName "*") -Destination $WebViewDest -Recurse -Force
 $PlatformToolsProperties = Join-Path $Runtime "android-platform-tools/source.properties"
 if (-not (Select-String -LiteralPath $PlatformToolsProperties -Pattern "Pkg.Revision=$([regex]::Escape($PlatformToolsVersion))" -Quiet)) {
     throw "Android Platform Tools 版本不是 $PlatformToolsVersion"
