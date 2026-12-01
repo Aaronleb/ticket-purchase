@@ -16,6 +16,8 @@ hiddenimports = [
     "cv2",
     "adbutils",
     "appium",
+    "windows_console",
+    "clr",
 ] + ocr_hiddenimports
 
 analysis = Analysis(
@@ -30,7 +32,7 @@ analysis = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["damai", "pytest", "unittest.mock"],
+    excludes=["damai", "pytest", "unittest.mock", "webview"],
     noarchive=False,
     optimize=1,
 )

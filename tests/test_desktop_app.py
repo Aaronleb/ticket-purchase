@@ -102,17 +102,6 @@ class DesktopAppTests(unittest.TestCase):
                 Path("/local/appdata") / "DamaiAndroid",
             )
 
-    def test_bundled_webview_runtime_is_used_on_windows(self):
-        runtime = self.root / "runtime" / "webview2"
-        runtime.mkdir(parents=True)
-        (runtime / "msedgewebview2.exe").write_text("", encoding="utf-8")
-        webview = ModuleType("webview")
-        webview.settings = {}
-        with patch.object(desktop_app, "IS_WINDOWS", True):
-            path = desktop_app.configure_bundled_webview(webview, self.root)
-        self.assertEqual(path, str(runtime))
-        self.assertEqual(webview.settings["WEBVIEW2_RUNTIME_PATH"], str(runtime))
-
     def test_self_check_reports_missing_runtime(self):
         with patch("builtins.print") as printer:
             code = desktop_app.run_self_check(self.root)
@@ -180,7 +169,7 @@ class DesktopAppTests(unittest.TestCase):
         webview.create_window = MagicMock(return_value=window)
         webview.start = MagicMock()
         data_root = self.root / "window-data"
-        with patch("desktop_app.signal.signal"), patch("desktop_app.install_native_quit_handler") as quit_handler, patch("desktop_app.install_window_close_guard") as close_guard, patch("desktop_app.resolve_app_icon", return_value=None):
+        with patch("desktop_app.signal.signal"), patch("desktop_app.install_native_quit_handler") as quit_handler, patch("desktop_app.install_window_close_guard") as close_guard, patch("desktop_app.resolve_app_icon", return_value=None), patch("windows_console.run_native_console") as native:
             desktop_app.run_console(
                 server,
                 "http://127.0.0.1:8765",
@@ -188,26 +177,27 @@ class DesktopAppTests(unittest.TestCase):
                 webview,
                 data_root=data_root,
             )
-        webview.create_window.assert_called_once_with(
-            desktop_app.window_title(),
-            "http://127.0.0.1:8765",
-            width=1200,
-            height=820,
-            min_size=(960, 680),
-        )
-        close_guard.assert_called_once_with(window)
         if desktop_app.IS_WINDOWS:
-            webview.start.assert_called_once_with()
+            native.assert_called_once_with(server.application)
+            webview.create_window.assert_not_called()
             quit_handler.assert_not_called()
         else:
+            webview.create_window.assert_called_once_with(
+                desktop_app.window_title(),
+                "http://127.0.0.1:8765",
+                width=1200,
+                height=820,
+                min_size=(960, 680),
+            )
+            close_guard.assert_called_once_with(window)
             webview.start.assert_called_once_with(quit_handler, (window,))
+            saved = json.loads((data_root / "window.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["width"], 1280)
+            self.assertEqual(saved["height"], 800)
+            self.assertEqual(saved["x"], 40)
+            self.assertEqual(saved["y"], 60)
         server.serve_forever.assert_called_once_with()
         server.shutdown.assert_called_once_with()
-        saved = json.loads((data_root / "window.json").read_text(encoding="utf-8"))
-        self.assertEqual(saved["width"], 1280)
-        self.assertEqual(saved["height"], 800)
-        self.assertEqual(saved["x"], 40)
-        self.assertEqual(saved["y"], 60)
 
     def test_load_window_geometry_reads_saved_state(self):
         data_root = self.root / "geometry"
@@ -227,7 +217,7 @@ class DesktopAppTests(unittest.TestCase):
         webview = ModuleType("webview")
         webview.create_window = MagicMock(return_value=MagicMock())
         webview.start = MagicMock(side_effect=RuntimeError("window failed"))
-        with patch("desktop_app.signal.signal"), patch("desktop_app.install_native_quit_handler"), patch("desktop_app.install_window_close_guard"):
+        with patch("desktop_app.signal.signal"), patch("desktop_app.install_native_quit_handler"), patch("desktop_app.install_window_close_guard"), patch("windows_console.run_native_console", side_effect=RuntimeError("window failed")):
             with self.assertRaisesRegex(RuntimeError, "window failed"):
                 desktop_app.run_console(server, "http://127.0.0.1:8765", True, webview)
         server.shutdown.assert_called_once_with()

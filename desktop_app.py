@@ -273,23 +273,20 @@ def run_self_check(resources: Path) -> int:
             str(Path(__file__).resolve().parent / "static" / "index.html"),
         ),
     ]
-    if IS_WINDOWS and getattr(sys, "frozen", False):
-        webview_runtime = resources / "runtime" / "webview2" / "msedgewebview2.exe"
-        checks.append(("webview2", webview_runtime.is_file(), str(webview_runtime)))
-    try:
-        import webview
+    if IS_WINDOWS:
+        try:
+            import clr
 
-        checks.append(("webview", True, getattr(webview, "__version__", "unknown")))
-        if IS_WINDOWS:
-            try:
-                # 触发 pywebview 的 EdgeChromium 后端导入，验证 pythonnet/WebView2 已被打包
-                import webview.platforms.edgechromium  # noqa: F401
+            checks.append(("pythonnet", True, getattr(clr, "__file__", "clr")))
+        except Exception as exc:  # noqa: BLE001 - 自检要报告具体缺失项
+            checks.append(("pythonnet", False, repr(exc)))
+    else:
+        try:
+            import webview
 
-                checks.append(("webview_backend", True, "edgechromium"))
-            except Exception as exc:  # noqa: BLE001
-                checks.append(("webview_backend", False, repr(exc)))
-    except Exception as exc:  # noqa: BLE001 - 自检要报告具体缺失项
-        checks.append(("webview", False, repr(exc)))
+            checks.append(("webview", True, getattr(webview, "__version__", "unknown")))
+        except Exception as exc:  # noqa: BLE001 - 自检要报告具体缺失项
+            checks.append(("webview", False, repr(exc)))
 
     try:
         import contextlib
@@ -366,27 +363,6 @@ def install_window_close_guard(window) -> None:
     window.events.closing += close_when_loaded
 
 
-def bundled_webview_runtime(resource_root: Path | None = None) -> Path | None:
-    """包内固定版本 WebView2。存在时窗口不使用系统 Edge 或已安装的浏览器。"""
-    if not IS_WINDOWS:
-        return None
-    root = resource_root or default_resource_root()
-    runtime = root / "runtime" / "webview2"
-    if (runtime / "msedgewebview2.exe").is_file():
-        return runtime
-    return None
-
-
-def configure_bundled_webview(webview_module, resource_root: Path | None = None) -> str | None:
-    runtime = bundled_webview_runtime(resource_root)
-    if runtime is None:
-        return None
-    settings = getattr(webview_module, "settings", None)
-    if isinstance(settings, dict):
-        settings["WEBVIEW2_RUNTIME_PATH"] = str(runtime)
-    return str(runtime)
-
-
 def run_console(
     server,
     url: str,
@@ -420,9 +396,15 @@ def run_console(
         if not show_window:
             server.serve_forever()
             return
+        if IS_WINDOWS:
+            from windows_console import run_native_console
+
+            logging.info("正在显示 Windows 原生窗口")
+            run_native_console(server.application)
+            logging.info("窗口事件循环已结束")
+            return
         if webview_module is None:
             import webview as webview_module
-        configure_bundled_webview(webview_module)
         geometry = load_window_geometry(data_root)
         window_kwargs: dict = {
             "width": geometry["width"],
@@ -439,11 +421,7 @@ def run_console(
         install_window_close_guard(window)
         if not stopping:
             logging.info("正在显示应用窗口")
-            if IS_WINDOWS:
-                # Windows 由 pywebview 自己的窗口生命周期管理退出
-                webview_module.start()
-            else:
-                webview_module.start(install_native_quit_handler, (window,))
+            webview_module.start(install_native_quit_handler, (window,))
             logging.info("窗口事件循环已结束")
     except Exception:
         logging.exception("应用窗口运行失败")

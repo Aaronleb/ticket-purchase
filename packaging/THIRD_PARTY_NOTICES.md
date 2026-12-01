@@ -9,7 +9,7 @@
 - Android SDK Platform-Tools：Android SDK 许可条款及附带的第三方声明。
 - PyInstaller：GPLv2 或更高版本及 Bootloader 分发例外。
 - pywebview：BSD 3-Clause License，完整条款见下方。
-- Microsoft Edge WebView2 Runtime（固定版本）：随包分发，仅供本应用窗口使用，许可遵循 Microsoft Edge WebView2 Runtime 再分发条款。
+- pythonnet：MIT License。Windows 窗口通过它调用系统 WinForms，不随包分发浏览器内核。
 - PyObjC、Bottle 与 proxy_tools：MIT License。
 - Scrcpy server 2.4：Apache License 2.0，官方发布文件及许可证随应用附带。
 - PyAV：BSD 3-Clause License；随包 FFmpeg 动态库遵循其 LGPL 许可，版权与许可证由 PyAV wheel 附带。

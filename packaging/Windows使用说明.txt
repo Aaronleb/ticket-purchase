@@ -3,7 +3,7 @@
 1. 将 DamaiAndroid 文件夹完整解压到本地磁盘，不要只复制其中的 DamaiAndroid.exe。
 2. （可选）运行 create_shortcut.ps1，创建开始菜单和桌面快捷方式。
 3. 当前测试版没有 Authenticode 签名。若 Windows SmartScreen 提示，请确认文件来源后选择“更多信息”→“仍要运行”。
-4. 独立窗口使用包内自带的 WebView2 运行时，不需要安装 Edge、Chrome 或其他浏览器。
+4. 独立窗口使用系统原生界面，不需要安装 Edge、Chrome 或其他浏览器。
 5. 手机开启 USB 调试并连接电脑，在手机上允许调试授权。
 6. 双击 DamaiAndroid.exe（或快捷方式），等待独立窗口中的控制台出现，无需打开浏览器或输入网址。
 7. 在大麦 App 提前登录、添加观演人并完成目标演出的原生预约，然后停在目标演出详情页。

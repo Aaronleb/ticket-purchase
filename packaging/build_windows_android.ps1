@@ -7,6 +7,7 @@
     Assembles an onedir PyInstaller build with a bundled Node.js, Android
     platform-tools (adb), Appium and the UiAutomator2 driver, then zips the
     result. The target machine does not need Python, Node.js, ADB, Appium, or a browser.
+    The window uses WinForms.
 
 .PARAMETER SkipTests
     Skip the unit tests (used for quick local packaging experiments).
@@ -103,10 +104,6 @@ $platformToolsVersion = Get-RequiredValue $dependencies "PLATFORM_TOOLS_WINDOWS_
 $platformToolsSha = Get-RequiredValue $dependencies "PLATFORM_TOOLS_WINDOWS_SHA256"
 $appiumVersion = Get-RequiredValue $dependencies "APPIUM_VERSION"
 $uiautomator2Version = Get-RequiredValue $dependencies "UIAUTOMATOR2_VERSION"
-$webviewVersion = Get-RequiredValue $dependencies "WEBVIEW2_VERSION"
-$webviewUrl = Get-RequiredValue $dependencies "WEBVIEW2_X64_URL"
-$webviewSha = Get-RequiredValue $dependencies "WEBVIEW2_X64_SHA256"
-
 $downloads = Join-Path $build "downloads-windows"
 $runtime = Join-Path $build "runtime-windows"
 $appDist = Join-Path $build "app-windows"
@@ -152,23 +149,6 @@ Expand-Archive -LiteralPath $nodeArchive -DestinationPath $runtime -Force
 Move-Item -LiteralPath (Join-Path $runtime "node-v$nodeVersion-win-x64") -Destination (Join-Path $runtime "node")
 Expand-Archive -LiteralPath $platformToolsArchive -DestinationPath $runtime -Force
 Move-Item -LiteralPath (Join-Path $runtime "platform-tools") -Destination (Join-Path $runtime "android-platform-tools")
-
-Write-Step "Unpack bundled WebView2 $webviewVersion"
-$webviewCab = Join-Path $downloads "Microsoft.WebView2.FixedVersionRuntime.$webviewVersion.x64.cab"
-Get-VerifiedDownload -Url $webviewUrl -Destination $webviewCab -Sha256 $webviewSha
-$webviewExtract = Join-Path $build "webview2-extract"
-Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $webviewExtract
-New-Item -ItemType Directory -Force -Path $webviewExtract | Out-Null
-& expand.exe $webviewCab -F:* $webviewExtract
-if ($LASTEXITCODE -ne 0) { throw "expand WebView2 cab failed" }
-$webviewExe = Get-ChildItem -LiteralPath $webviewExtract -Filter msedgewebview2.exe -Recurse | Select-Object -First 1
-if (-not $webviewExe) { throw "WebView2 cab does not contain msedgewebview2.exe" }
-$webviewDest = Join-Path $runtime "webview2"
-New-Item -ItemType Directory -Force -Path $webviewDest | Out-Null
-Copy-Item -Path (Join-Path $webviewExe.Directory.FullName "*") -Destination $webviewDest -Recurse -Force
-if (-not (Test-Path -LiteralPath (Join-Path $webviewDest "msedgewebview2.exe"))) {
-    throw "Bundled WebView2 runtime was not copied"
-}
 
 $nodeExe = Join-Path $runtime "node\node.exe"
 $adbExe = Join-Path $runtime "android-platform-tools\adb.exe"

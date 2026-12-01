@@ -22,10 +22,10 @@ hiddenimports = [
 ] + ocr_hiddenimports
 
 if sys.platform == "win32":
-    # pywebview 的 Windows 后端在运行时动态导入，静态分析看不到
+    # Windows 使用系统 WinForms，不打包浏览器内核
     hiddenimports += [
-        "webview.platforms.edgechromium",
-        "webview.platforms.winforms",
+        "windows_console",
+        "clr",
     ]
 
 analysis = Analysis(
@@ -40,7 +40,8 @@ analysis = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["damai", "pytest", "unittest.mock"],
+    excludes=["damai", "pytest", "unittest.mock"]
+    + (["webview"] if sys.platform == "win32" else []),
     noarchive=False,
     optimize=1,
 )
