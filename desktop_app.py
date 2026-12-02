@@ -189,6 +189,16 @@ def run_self_check(resources: Path) -> int:
             str(runtime / "ticket-purchase" / "damai_appium" / "damai_app_v2.py"),
         ),
         (
+            "submit_journal",
+            (runtime / "ticket-purchase" / "damai_appium" / "submit_journal.py").is_file(),
+            str(runtime / "ticket-purchase" / "damai_appium" / "submit_journal.py"),
+        ),
+        (
+            "device_profile",
+            (runtime / "ticket-purchase" / "damai_appium" / "device_profile.py").is_file(),
+            str(runtime / "ticket-purchase" / "damai_appium" / "device_profile.py"),
+        ),
+        (
             "static",
             (Path(__file__).resolve().parent / "static" / "index.html").is_file(),
             str(Path(__file__).resolve().parent / "static" / "index.html"),

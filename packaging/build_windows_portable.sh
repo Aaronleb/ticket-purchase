@@ -182,7 +182,7 @@ copy_tree "$APP_DIR/static/" "$OUTPUT/static/"
 mkdir -p "$OUTPUT/tools"
 cp "$APP_DIR/tools/account_login.py" "$OUTPUT/tools/account_login.py"
 mkdir -p "$OUTPUT/damai_appium"
-for name in __init__.py config.py sale_clock.py damai_app_v2.py; do
+for name in __init__.py config.py sale_clock.py damai_app_v2.py device_profile.py submit_journal.py; do
   cp "$APP_DIR/damai_appium/$name" "$OUTPUT/damai_appium/$name"
 done
 
@@ -192,7 +192,8 @@ for name in app.py config_store.py process_manager.py android_config.py \
             android_prewarm.py time_sync.py adb_session.py activity_watch.py \
             flip_watch.py scrcpy_stream.py tools/account_login.py \
             damai_appium/__init__.py damai_appium/config.py \
-            damai_appium/sale_clock.py damai_appium/damai_app_v2.py; do
+            damai_appium/sale_clock.py damai_appium/damai_app_v2.py \
+            damai_appium/device_profile.py damai_appium/submit_journal.py; do
   if [ ! -f "$OUTPUT/$name" ]; then
     echo "打包文件缺失：$OUTPUT/$name" >&2
     exit 1

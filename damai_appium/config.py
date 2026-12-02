@@ -48,7 +48,17 @@ class Config:
 
     @staticmethod
     def load_config():
-        with open("config.jsonc", "r", encoding="utf-8") as config_file:
+        from pathlib import Path
+
+        config_path = Path("config.jsonc")
+        if not config_path.exists():
+            config_path = Path("config.example.jsonc")
+        if not config_path.exists():
+            raise FileNotFoundError(
+                "未找到 config.jsonc；请先从 config.example.jsonc 复制一份："
+                "cp damai_appium/config.example.jsonc damai_appium/config.jsonc"
+            )
+        with config_path.open("r", encoding="utf-8") as config_file:
             config = json.load(config_file)
         return Config(
             config["server_url"],

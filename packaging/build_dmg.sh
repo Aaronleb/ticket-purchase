@@ -94,6 +94,8 @@ mkdir -p "$RUNTIME/ticket-purchase/damai_appium"
 cp "$PROJECT_ROOT/damai_appium/__init__.py" "$RUNTIME/ticket-purchase/damai_appium/"
 cp "$PROJECT_ROOT/damai_appium/config.py" "$RUNTIME/ticket-purchase/damai_appium/"
 cp "$PROJECT_ROOT/damai_appium/damai_app_v2.py" "$RUNTIME/ticket-purchase/damai_appium/"
+cp "$PROJECT_ROOT/damai_appium/device_profile.py" "$RUNTIME/ticket-purchase/damai_appium/"
+cp "$PROJECT_ROOT/damai_appium/submit_journal.py" "$RUNTIME/ticket-purchase/damai_appium/"
 cp "$PROJECT_ROOT/damai_appium/sale_clock.py" "$RUNTIME/ticket-purchase/damai_appium/"
 # 打包不带出开发机的配置、登录态和校准模板
 rm -f "$RUNTIME/ticket-purchase/damai_appium/config.json" \

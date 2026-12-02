@@ -121,7 +121,24 @@ appium --address 127.0.0.1 --port 4723
 
 控制台还提供“网络测试”和“设备性能测试”：前者只读 ping、丢包、抖动与 Wi-Fi 信号，后者只读内存、温度、动画、帧率和大麦进程状态，都不会修改设备。每次抢票结束后会输出分段耗时表和一行 `[TIMING]` JSON，页面据此展示普通模式/极速模式的放行、票档页、确认页与提交耗时。
 
-安卓配置写入 `damai_appium/config.jsonc`。源码 Web 模式不会管理外部 Appium 服务，也不会把 PC Cookie 用作安卓登录态。
+安卓配置写入 `damai_appium/config.jsonc`。该文件含本机设备序列号、场次和观演人，已被 `.gitignore` 忽略；首次使用从模板复制：
+
+```bash
+cp damai_appium/config.example.jsonc damai_appium/config.jsonc
+```
+
+源码 Web 模式不会管理外部 Appium 服务，也不会把 PC Cookie 用作安卓登录态。
+
+提交订单前会把提交意图原子落盘；只要上一次的意图没有归档，本设备后续运行会拒绝自动提交。先在大麦 App「订单」确认结果，再执行（源码模式）：
+
+```bash
+python -m damai_appium.submit_journal status --device <设备序列号>
+python -m damai_appium.submit_journal acknowledge \
+  --device <设备序列号> --intent-id <完整 UUID> \
+  --resolution paid|cancelled|confirmed-no-order
+```
+
+状态文件默认在用户数据目录（macOS 为 `~/Library/Application Support/DamaiAndroid/state`，Windows 为 `%LOCALAPPDATA%\DamaiAndroid\state`），可用 `DAMAI_STATE_DIR` 覆盖。
 
 ## 订单结果
 

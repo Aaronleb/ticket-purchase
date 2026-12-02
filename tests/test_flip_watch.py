@@ -666,6 +666,8 @@ def test_fast_mode_retaps_confirm_when_first_tap_lost(mocker):
     bot._wait_any_activity = Mock(side_effect=["", "DmOrderActivity"])
     bot._foreground_activity = Mock(return_value="cn.damai/.sku.NcovSkuActivity")
     bot._mark = Mock()
+    # 补点前必须确认「确定」仍可见；这里模拟 Scrcpy/模板已确认
+    bot._confirm_button_still_visible = Mock(return_value=True)
 
     assert bot._run_fast() is True
     assert taps == [(950, 2562), (950, 2562)]
@@ -677,6 +679,8 @@ def test_sku_confirm_template_is_loaded_separately(tmp_path):
     import numpy as np
 
     cv2.imwrite(str(tmp_path / "buy.png"), np.zeros((15, 60), dtype=np.uint8))
+    cv2.imwrite(str(tmp_path / "buy-live.png"), np.zeros((15, 60), dtype=np.uint8))
+    cv2.imwrite(str(tmp_path / "auto-123.png"), np.zeros((15, 60), dtype=np.uint8))
     cv2.imwrite(str(tmp_path / "sku-confirm.png"), np.zeros((30, 90), dtype=np.uint8))
 
     buy_names = [name for name, _ in flip_watch._load_scrcpy_templates(cv2, tmp_path)]
@@ -684,6 +688,18 @@ def test_sku_confirm_template_is_loaded_separately(tmp_path):
 
     assert buy_names == ["buy"]
     assert sku_names == ["sku-confirm"]
+    assert flip_watch.has_buy_templates(tmp_path) is True
+
+
+def test_unverified_live_and_auto_templates_are_ignored(tmp_path):
+    import cv2
+    import numpy as np
+
+    cv2.imwrite(str(tmp_path / "buy-live.png"), np.zeros((15, 60), dtype=np.uint8))
+    cv2.imwrite(str(tmp_path / "auto-123.png"), np.zeros((15, 60), dtype=np.uint8))
+
+    assert flip_watch._load_scrcpy_templates(cv2, tmp_path) == []
+    assert flip_watch.has_buy_templates(tmp_path) is False
 
 
 def _sku_frame(price_right=200):

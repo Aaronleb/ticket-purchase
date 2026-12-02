@@ -308,6 +308,19 @@ def _save_live_template_async(image, directory, cv2):
 
 
 NEGATIVE_TEMPLATE_PREFIX = "negative-"
+# 自动补采/开售瞬间落盘的模板没有经过文字校验，可能把“立即预订”等状态
+# 当成“立即购票”存下来；默认不把它们当作放行依据，只保留作现场取证。
+UNVERIFIED_TEMPLATE_PREFIXES = ("auto-",)
+UNVERIFIED_TEMPLATE_STEMS = {"buy-live"}
+
+
+def _is_verified_buy_template(path: Path) -> bool:
+    stem = path.stem
+    if stem.startswith(NEGATIVE_TEMPLATE_PREFIX) or stem.startswith("sku-"):
+        return False
+    if stem.startswith(UNVERIFIED_TEMPLATE_PREFIXES) or stem in UNVERIFIED_TEMPLATE_STEMS:
+        return False
+    return True
 
 
 def _imread_gray(cv2, path):
@@ -343,9 +356,7 @@ def has_buy_templates(template_dir=None) -> bool:
     if not directory.is_dir():
         return False
     for path in directory.glob("*.png"):
-        if path.stem.startswith(NEGATIVE_TEMPLATE_PREFIX):
-            continue
-        if path.stem.startswith("sku-"):
+        if not _is_verified_buy_template(path):
             continue
         try:
             with path.open("rb") as handle:
@@ -363,9 +374,7 @@ def _load_scrcpy_templates(cv2, template_dir=None):
         return []
     templates = []
     for path in sorted(directory.glob("*.png")):
-        if path.stem.startswith(NEGATIVE_TEMPLATE_PREFIX):
-            continue
-        if path.stem.startswith("sku-"):
+        if not _is_verified_buy_template(path):
             continue
         image = _imread_gray(cv2, path)
         if image is not None and image.size:

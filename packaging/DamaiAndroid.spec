@@ -11,6 +11,8 @@ ocr_datas, ocr_binaries, ocr_hiddenimports = collect_all("rapidocr_onnxruntime")
 hiddenimports = [
     "damai_appium.config",
     "damai_appium.damai_app_v2",
+    "damai_appium.device_profile",
+    "damai_appium.submit_journal",
     "activity_watch",
     "flip_watch",
     "scrcpy_stream",

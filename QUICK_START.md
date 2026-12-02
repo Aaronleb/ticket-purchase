@@ -25,6 +25,12 @@
 
 ## ⚙️ 配置抢票参数
 
+先复制本机配置模板（`config.jsonc` 含设备/场次，已被 `.gitignore` 忽略）：
+
+```bash
+cp damai_appium/config.example.jsonc damai_appium/config.jsonc
+```
+
 编辑 `damai_appium/config.jsonc` 文件：
 
 ```json
