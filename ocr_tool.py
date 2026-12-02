@@ -25,6 +25,23 @@ def _get_engine():
     return _engine
 
 
+def warmup() -> bool:
+    """预加载 OCR 模型并跑一次小图推理。
+
+    首次识别要构建检测/识别会话，冷启动通常需要几百毫秒；放在开售前预热，
+    避免这段耗时落在“底栏翻转 → 点击”的关键路径上。返回是否预热成功。
+    """
+    try:
+        import numpy as np
+
+        with _lock:
+            engine = _get_engine()
+            engine(np.zeros((48, 160, 3), dtype=np.uint8))
+        return True
+    except Exception:  # noqa: BLE001 - 预热失败只影响速度，不影响抢票流程
+        return False
+
+
 def _rows_from_result(result) -> list[tuple[int, int, float, str]]:
     rows: list[tuple[int, int, float, str]] = []
     for box, text, score in result or []:

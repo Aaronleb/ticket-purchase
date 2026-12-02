@@ -78,7 +78,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path build | Out-Null
           python -m unittest discover -s tests -v *>&1 | Tee-Object -FilePath build/unittest.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest tests/test_flip_watch.py -q --no-cov *>&1 | Tee-Object -FilePath build/pytest.log
+          python -m pytest -q --no-cov tests/test_flip_watch.py tests/test_run_fast.py tests/test_submit_journal.py tests/test_device_profile.py tests/test_timing_report.py tests/test_android_config.py tests/test_android_environment.py tests/test_scrcpy_stream.py *>&1 | Tee-Object -FilePath build/pytest.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build portable package

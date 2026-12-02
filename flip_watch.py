@@ -431,6 +431,16 @@ def button_text_allowed(text, expected_texts) -> bool:
     return any(item in normalized for item in expected)
 
 
+def _warm_up_ocr():
+    """后台预热 OCR，避免首次识别在放行关键路径上加载模型。"""
+    try:
+        import ocr_tool
+
+        ocr_tool.warmup()
+    except Exception:  # noqa: BLE001 - 预热失败不影响主流程
+        pass
+
+
 def _read_button_text(crop, ocr_reader=None) -> str:
     """读取底栏按钮文字；OCR 不可用时返回空串，由调用方按失败处理。"""
     if ocr_reader is not None:
@@ -583,6 +593,11 @@ def make_scrcpy_watcher(
     expected = tuple(
         str(item).strip() for item in (expected_texts or ()) if str(item).strip()
     )
+    if expected and ocr_reader is None:
+        # 开售前预热：首次 OCR 要加载模型，冷启动会直接吃掉放行后的几百毫秒
+        threading.Thread(
+            target=_warm_up_ocr, name="ocr-warmup", daemon=True
+        ).start()
 
     stream = ScrcpyStream(device)
     try:
