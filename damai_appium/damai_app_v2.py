@@ -353,6 +353,35 @@ class DamaiBot:
             # 点击已经发出，日志失败只能告警；active 文件通常仍在，下一次仍会拦住
             print(f"警告：提交动作未能写入日志：{exc}")
 
+    def _verify_fast_confirmation(self):
+        """可选的极速模式提交前校验：金额必须等于单价×数量，观演人数必须一致。
+
+        这次 dump 会增加 0.5~3 秒，默认关闭；高客单价/多张票建议在配置里打开
+        ``verify_confirm``，用成功速度换一次资金安全确认。
+        """
+        page = self._confirm_snapshot()
+        if page is None:
+            raise ConfirmationError(
+                "确认页快速校验失败：无法读取金额/观演人，禁止提交"
+            )
+        amount = page["amount"]
+        selected = page["selected"]
+        count = int(getattr(self.config, "ticket_count", 0) or 0)
+        unit = parse_amount(str(getattr(self.config, "price", "") or ""))
+        if unit is not None and count > 0:
+            expected = unit * count
+            if abs(amount - expected) > 0.01:
+                raise ConfirmationError(
+                    f"确认页金额 {amount:g} 元与预计 {expected:g} 元不一致，禁止提交"
+                )
+        if count > 0 and selected != count:
+            raise ConfirmationError(
+                f"确认页观演人 {selected} 位与购票数量 {count} 不一致，禁止提交"
+            )
+        print(
+            f"确认页校验通过：金额 {amount:g} 元，观演人 {selected} 位"
+        )
+
     def _order_page_ready(self):
         """提交前确认仍在确认页，避免页面被浮层/返回顶掉后误点。"""
         watcher = getattr(self, "_activity_watch", None)
@@ -1324,6 +1353,7 @@ class DamaiBot:
                 screen_size=(width, height),
                 template_dir=getattr(self.config, "flip_template_dir", "") or None,
                 keep_alive=True,
+                expected_texts=tuple(getattr(self.config, "button_texts", ()) or ()),
             )
         except Exception as exc:
             raise SaleTimeError(f"Scrcpy 模板感知不可用：{exc}；未点击") from exc
@@ -1636,6 +1666,9 @@ class DamaiBot:
             return True
         self._wait_drawn("DmOrderActivity", "确认页")
         self._mark("确认页可点")
+        if getattr(self.config, "verify_confirm", False):
+            self._verify_fast_confirmation()
+            self._mark("确认页校验完成")
         settle = getattr(self.config, "submit_settle_seconds", SUBMIT_SETTLE_SECONDS)
         hit, waited = self._wait_submit_ready(max(settle, 0.0))
         submit = self._resolve_point(self.config.submit_point, SUBMIT_POINT_RATIO)

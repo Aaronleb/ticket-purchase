@@ -338,7 +338,7 @@ def test_scrcpy_unchanged_frame_skips_template_matching(mocker, tmp_path):
 
     assert watch(1.0) is True
     assert match.call_count == 2
-    assert "无 OCR" in name
+    assert "文字校验" in name
     ocr.assert_not_called()
 
 
@@ -674,6 +674,17 @@ def test_fast_mode_retaps_confirm_when_first_tap_lost(mocker):
     assert bot._wait_any_activity.call_count == 2
 
 
+def test_button_text_must_match_expected_positive_text():
+    assert flip_watch.button_text_allowed("立即购票", ("立即购票", "立即购买"))
+    assert flip_watch.button_text_allowed("立即购买", ("立即购票", "立即购买"))
+    assert not flip_watch.button_text_allowed("立即预订", ("立即购票", "立即购买"))
+    assert not flip_watch.button_text_allowed("", ("立即购票", "立即购买"))
+
+
+def test_button_text_check_can_be_disabled_with_empty_list():
+    assert flip_watch.button_text_allowed("任意文案", ())
+
+
 def test_sku_confirm_template_is_loaded_separately(tmp_path):
     import cv2
     import numpy as np
@@ -890,3 +901,40 @@ def test_watch_submit_ready_hits_fixed_button(tmp_path):
     assert flip_watch.watch_submit_ready(
         FakeStream(), (960, 2613), (1220, 2712), 0.2, template_dir=tmp_path
     ) is True
+
+
+def test_scrcpy_expected_text_rejects_reservation_button(mocker, tmp_path):
+    """模板匹配分不清“立即购票/立即预订”时，文字白名单必须否决。"""
+    import numpy as np
+
+    write_template(tmp_path)
+    first = np.zeros((120, 120, 3), dtype=np.uint8)
+    changed = first.copy()
+    changed[100:, :] = 255
+
+    class FakeStream:
+        def __init__(self, _device):
+            self.frames = [first, changed]
+            self.stopped = False
+
+        def start(self):
+            pass
+
+        def read_latest(self):
+            return self.frames.pop(0) if self.frames else None
+
+        def stop(self):
+            self.stopped = True
+
+    mocker.patch("scrcpy_stream.ScrcpyStream", FakeStream)
+    mocker.patch.object(flip_watch, "_scrcpy_template_hit", return_value=True)
+    mocker.patch.object(flip_watch, "_button_is_enabled", return_value=True)
+    text = mocker.patch.object(
+        flip_watch, "_read_button_text", side_effect=["立即预订", "立即购票"]
+    )
+    name, watch = flip_watch.make_scrcpy_watcher(
+        "fake", template_dir=tmp_path, expected_texts=("立即购票",)
+    )
+
+    assert watch(0.0, post_sale_timeout=0.5) is True
+    assert text.call_count == 2

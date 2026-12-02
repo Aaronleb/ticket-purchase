@@ -3,7 +3,8 @@
 
 Scrcpy 持续视频帧只保留最新帧并裁剪购买栏；区域未变化时不执行匹配，
 变化后只接受“立即预订／立即购票／立即购买”正面模板命中。极速模式不调用
-OCR，也不把像素变化、“已预约”或未知画面当作放行信号。开售时刻之后如果
+OCR，也不把像素变化、“已预约”或未知画面当作放行信号；传入 expected_texts
+时会在模板命中后 OCR 一次，拒绝“立即预订”等未授权文案。开售时刻之后如果
 模板全部未命中，而底栏相对开售前发生了稳定的大幅翻转，则自动补采当前帧
 为新模板并立即放行；落盘在后台线程，不占用点击路径。文件末尾的 u2 OCR
 实现仅保留给旧调用方，不参与极速模式。
@@ -419,6 +420,33 @@ def _load_scrcpy_negatives(cv2, template_dir=None):
     return negatives
 
 
+def button_text_allowed(text, expected_texts) -> bool:
+    """OCR 文本是否命中允许的按钮文案；空文本一律拒绝。"""
+    normalized = "".join(str(text or "").split())
+    if not normalized:
+        return False
+    expected = [str(item).strip() for item in (expected_texts or ()) if str(item).strip()]
+    if not expected:
+        return True
+    return any(item in normalized for item in expected)
+
+
+def _read_button_text(crop, ocr_reader=None) -> str:
+    """读取底栏按钮文字；OCR 不可用时返回空串，由调用方按失败处理。"""
+    if ocr_reader is not None:
+        try:
+            return str(ocr_reader(crop) or "")
+        except Exception:  # noqa: BLE001 - 自定义 OCR 失败只返回空
+            return ""
+    try:
+        import ocr_tool
+
+        rows = ocr_tool.recognize_array(crop)
+    except Exception:  # noqa: BLE001 - OCR 缺失时拒绝放行，不盲点
+        return ""
+    return "".join(row[3] for row in rows)
+
+
 def _scrcpy_template_hit(crop, templates, cv2, stats=None):
     if not templates:
         return False
@@ -531,8 +559,14 @@ def make_scrcpy_watcher(
     screen_size=None,
     template_dir=None,
     keep_alive: bool = False,
+    expected_texts=None,
+    ocr_reader=None,
 ):
-    """接收 Scrcpy 最新帧；模板命中即放行，开售时刻后模板未命中时自动补采放行。"""
+    """接收 Scrcpy 最新帧；模板命中且按钮文字匹配时放行。
+
+    ``expected_texts`` 非空时，模板命中后必须 OCR 确认按钮文字属于允许列表；
+    这是为了区分“立即购票/立即购买”和“立即预订”这类灰度模板无法区分的状态。
+    """
     try:
         import cv2
         from scrcpy_stream import ScrcpyError, ScrcpyStream
@@ -546,6 +580,9 @@ def make_scrcpy_watcher(
         raise FlipWatchError(
             f"未找到可购买按钮模板：{template_root}；请先校准可购买详情页"
         )
+    expected = tuple(
+        str(item).strip() for item in (expected_texts or ()) if str(item).strip()
+    )
 
     stream = ScrcpyStream(device)
     try:
@@ -563,6 +600,8 @@ def make_scrcpy_watcher(
         last_change_at = None
         dim_warned = False
         negative_warned = False
+        text_warned = False
+        last_text_check_at = 0.0
         best_after_target = -1.0
         best_after_scale = None
         # 没有按钮坐标时无法确认翻转区域，不启用自动补采放行
@@ -621,6 +660,16 @@ def make_scrcpy_watcher(
                             print("模板命中，但底栏仍是灰暗色（未开售/已预约），继续等待翻转")
                             dim_warned = True
                         continue
+                    if expected:
+                        text = _read_button_text(crop, ocr_reader)
+                        if not button_text_allowed(text, expected):
+                            if not text_warned:
+                                print(
+                                    f"模板命中，但 OCR 文本「{text or '空'}」不在允许列表 "
+                                    f"{list(expected)}，继续等待"
+                                )
+                                text_warned = True
+                            continue
                     if now >= target_at:
                         print(
                             f"底栏模板命中：score={stats.get('score', 0):.3f} "
@@ -644,6 +693,13 @@ def make_scrcpy_watcher(
                     continue
                 if not _button_is_enabled(frame, focus_point, screen_size, cv2):
                     continue
+                if expected:
+                    if now - last_text_check_at < 0.25:
+                        continue
+                    last_text_check_at = now
+                    text = _read_button_text(crop, ocr_reader)
+                    if not button_text_allowed(text, expected):
+                        continue
                 delta = float(cv2.absdiff(small, baseline).mean())
                 if (
                     delta < AUTO_CAPTURE_DIFF_THRESHOLD
@@ -674,7 +730,7 @@ def make_scrcpy_watcher(
     # 保持视频流存活时，把句柄交给调用方，由抢票流程在提交/超时/异常时统一关闭
     watch.stream = stream
     watch.close = stream.stop
-    return "Scrcpy 实时帧+按钮模板（无 OCR）", watch
+    return "Scrcpy 实时帧+按钮模板+文字校验", watch
 
 
 def make_flip_watcher(device: str, ocr_tool=None):

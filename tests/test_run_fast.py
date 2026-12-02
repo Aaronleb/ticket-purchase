@@ -9,7 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from damai_appium.config import Config
-from damai_appium.damai_app_v2 import DamaiBot
+from damai_appium.damai_app_v2 import ConfirmationError, DamaiBot
 from damai_appium import submit_journal
 
 
@@ -643,6 +643,44 @@ def test_order_page_changed_blocks_submit(tmp_path):
     assert bot._run_fast() is False
     assert (941, 2563) not in tapped(bot)
     assert submit_journal.load_active_intent("test-device", tmp_path) is None
+
+
+def test_verify_confirm_rejects_wrong_amount(tmp_path):
+    bot = make_bot()
+    bot.config.verify_confirm = True
+    bot._confirm_snapshot = Mock(return_value={"amount": 900, "selected": 2})
+
+    with pytest.raises(ConfirmationError):
+        bot._verify_fast_confirmation()
+
+
+def test_verify_confirm_rejects_viewer_mismatch():
+    bot = make_bot()
+    bot.config.verify_confirm = True
+    bot._confirm_snapshot = Mock(return_value={"amount": 960, "selected": 1})
+
+    with pytest.raises(ConfirmationError):
+        bot._verify_fast_confirmation()
+
+
+def test_verify_confirm_accepts_correct_page():
+    bot = make_bot()
+    bot.config.verify_confirm = True
+    bot._confirm_snapshot = Mock(return_value={"amount": 960, "selected": 2})
+
+    bot._verify_fast_confirmation()
+
+
+def test_verify_confirm_failure_blocks_submit(tmp_path):
+    bot = make_bot()
+    bot.config.verify_confirm = True
+    bot._wait_any_activity = Mock(return_value="DmOrderActivity")
+    bot._confirm_snapshot = Mock(return_value={"amount": 900, "selected": 2})
+
+    with pytest.raises(ConfirmationError):
+        bot._run_fast()
+
+    assert tapped(bot) == [(950, 2562)]
 
 
 def test_submit_records_intent_before_click(tmp_path):

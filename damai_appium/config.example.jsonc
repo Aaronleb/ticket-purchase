@@ -16,5 +16,7 @@
   "submit_point": "",
   "buy_point": "",
   "flip_template_dir": "",
+  "button_texts": ["立即购票", "立即购买"],
+  "verify_confirm": false,
   "auto_select": true
 }
