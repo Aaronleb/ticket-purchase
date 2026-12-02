@@ -19,10 +19,10 @@ DMG 仅包含安卓功能，面向 Apple 芯片 Mac，内嵌 Python、Node.js、
 1. 打开 DMG，将 `DamaiAndroid.app` 拖入“应用程序”。
 2. 当前测试版没有 Developer ID 签名和公证，首次在 Finder 中右键应用并选择“打开”，不要关闭 macOS 安全保护。
 3. 手机开启 USB 调试并连接 Mac，在手机上允许调试授权。
-4. 双击应用，自动启动内置 Appium，并在独立 Mac 窗口中显示控制台。
+4. 双击应用，自动启动内置控制台（历史版本会顺带启动内置 Appium，主链路不依赖它）。
 5. 在大麦 App 登录并完成原生预约，提前选好目标场次、票档和观演人，然后停在目标演出详情页。
 6. 在控制台检测设备，填写与预约一致的购票数量和北京时间抢购时间。首次使用保持自动提交关闭。
-7. 环境检查通过后开始抢票，程序先建立 Appium 会话，再自动等待到设定时间，无需再次点击。关闭窗口或退出应用会停止抢票 worker、控制台和 Appium。
+7. 环境检查通过后开始抢票，程序用 ADB 直连手机，自动等待到设定时间，无需再次点击。关闭窗口或退出应用会停止抢票 worker 和控制台。
 
 安卓端仅支持原生预约快路：正面确认“立即购买”状态后点击底栏，核对确认页金额和已选观演人数，不修改预约选择；不符合预期时停止，自动提交最多点击一次，不自动重试。过期时间不会补点购买。金额只做有效性检查，场次和票档以大麦预约结果为准。不支持预约的场次无法使用安卓端。使用时保持 Mac 与手机唤醒，并在系统中启用自动设置时间。
 
@@ -109,15 +109,9 @@ PC 配置写入 `damai/config.json`，登录 Cookie 写入 `damai/damai_cookies.
 
 ### 安卓开发模式
 
-源码 Web 模式需要额外准备 Appium 服务、UiAutomator2 驱动和 Android SDK Platform-Tools，并确保 `adb` 在 `PATH` 中。手机安装官方大麦 App，提前登录、添加观演人并完成目标演出的原生预约。
+源码 Web 模式只需要 Android SDK Platform-Tools（`adb` 在 `PATH` 中）和手机上的官方大麦 App。主链路使用 ADB + Scrcpy，不再依赖 Appium 服务；`server_url` 仅为旧版 `damai_app.py` 兼容保留。
 
-```bash
-npm install -g appium
-appium driver install uiautomator2
-appium --address 127.0.0.1 --port 4723
-```
-
-用 `adb devices` 确认设备在线，输出第一列就是控制台需要填写的设备名。在控制台选择“安卓”，填写设备、购票数量和抢购时间，保存后点击“检查安卓环境”。检查通过后再开始；程序会自动等待到设定时间，关闭自动提交时，脚本会停在订单确认页。
+手机提前登录、添加观演人并完成目标演出的原生预约。用 `adb devices` 确认设备在线，输出第一列就是控制台需要填写的设备名。在控制台选择“安卓”，填写设备、购票数量和抢购时间，保存后点击“检查安卓环境”。检查通过后再开始；程序会自动等待到设定时间，关闭自动提交时，脚本会停在订单确认页。
 
 控制台还提供“网络测试”和“设备性能测试”：前者只读 ping、丢包、抖动与 Wi-Fi 信号，后者只读内存、温度、动画、帧率和大麦进程状态，都不会修改设备。每次抢票结束后会输出分段耗时表和一行 `[TIMING]` JSON，页面据此展示普通模式/极速模式的放行、票档页、确认页与提交耗时。关键路径字段包括 `release_to_buy_tap_ms`、`buy_tap_to_confirm_page_ms`、`confirm_page_to_submit_tap_ms`、`submit_tap_to_result_ms` 和 `release_to_submit_ms`；多次运行可汇总分析：
 
@@ -132,7 +126,7 @@ python tools/analyze_timing.py run.log --json
 cp damai_appium/config.example.jsonc damai_appium/config.jsonc
 ```
 
-源码 Web 模式不会管理外部 Appium 服务，也不会把 PC Cookie 用作安卓登录态。
+源码 Web 模式不依赖外部 Appium 服务，也不会把 PC Cookie 用作安卓登录态。
 
 模板命中后还会 OCR 确认按钮文案，默认只接受“立即购票 / 立即购买”。如果目标场次本身就是预售、按钮显示“立即预订”，在 `config.jsonc` 里把它加入 `button_texts`，否则程序会拒绝放行。极速模式默认不在提交前读确认页；需要校验金额/人数时把 `verify_confirm` 设为 `true`，代价是增加 0.5~3 秒。
 

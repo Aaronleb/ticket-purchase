@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-import importlib.util
-import json
 import shutil
 import subprocess
-import sys
-from urllib.request import Request, urlopen
 
 
 class AndroidEnvironment:
@@ -13,25 +9,9 @@ class AndroidEnvironment:
         self.timeout = timeout
 
     def check(self, config: dict) -> dict:
+        # 安卓抢票链路只用 adb + Scrcpy，不再依赖 Appium 服务。
+        # server_url 保留给旧版 damai_app.py 和配置兼容，不参与环境检查。
         checks = []
-        client_ok = importlib.util.find_spec("appium") is not None
-        if getattr(sys, "frozen", False):
-            # 打包版的安卓链路只用 adb + 内置 Node Appium，不导入 Python 客户端
-            client_ok = True
-            client_message = "打包版使用内置 ADB/Appium，无需 Python 客户端"
-        else:
-            client_message = (
-                "已安装" if client_ok else "请安装项目 requirements.txt 中的依赖"
-            )
-        checks.append(
-            self._result(
-                "client",
-                "Python Appium 客户端",
-                client_ok,
-                client_message,
-            )
-        )
-        checks.append(self._check_server(config["server_url"]))
 
         adb = shutil.which("adb")
         checks.append(
@@ -101,20 +81,6 @@ class AndroidEnvironment:
         if unavailable:
             message += f"；不可用设备：{', '.join(unavailable)}"
         return {"ok": bool(online), "devices": devices, "message": message}
-
-    def _check_server(self, server_url: str) -> dict:
-        url = f"{server_url.rstrip('/')}/status"
-        try:
-            request = Request(url, headers={"Accept": "application/json"})
-            with urlopen(request, timeout=self.timeout) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-            ready = isinstance(payload, dict) and payload.get("value", {}).get("ready") is True
-            if ready:
-                return self._result("server", "Appium 服务", True, "服务已就绪")
-            message = "服务已响应，但尚未就绪"
-        except Exception as exc:
-            message = f"无法连接 {url}：{type(exc).__name__}: {exc}"
-        return self._result("server", "Appium 服务", False, message)
 
     def _run_adb(self, adb: str, arguments: list[str]) -> subprocess.CompletedProcess:
         return subprocess.run(
