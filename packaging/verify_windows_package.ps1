@@ -124,8 +124,8 @@ try {
     foreach ($item in $check.checks) {
         Write-Host ("  {0}: {1} - {2}" -f $item.label, $item.ok, $item.message)
     }
-    # 没接手机时 device/app 必然失败；client/server/adb 必须通过
-    foreach ($requiredId in @("client", "server", "adb")) {
+    # 没接手机时 device/app 必然失败；主链路只需要 adb
+    foreach ($requiredId in @("adb")) {
         $item = $check.checks | Where-Object { $_.id -eq $requiredId }
         if ($null -eq $item -or -not $item.ok) {
             throw "Android environment check failed: $requiredId"
