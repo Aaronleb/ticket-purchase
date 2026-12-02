@@ -172,6 +172,11 @@ def make_strip_stable_waiter(device: str):
 
 SCRCPY_DIFF_THRESHOLD = 4.0
 SCRCPY_TEMPLATE_THRESHOLD = 0.86
+# 半分辨率最高分低于此值时，全分辨率也不可能过 0.86，用来丢掉明显不匹配的尺度。
+# 实测同一按钮半分辨率与全分辨率分数差在 0.02 以内。
+TEMPLATE_HALF_REJECT = 0.70
+# 1.0 优先：模板来自同一路画面时几乎就是原始尺寸，命中可以少做后面 7 次匹配
+TEMPLATE_SCALES = (1.0, 0.8, 1.25, 0.67, 1.5, 0.59, 2.0, 0.5)
 SCRCPY_TEMPLATE_DIR = Path(__file__).resolve().parent / "resources" / "flip-templates"
 
 # 票档页「确定」按钮的固定区域模板。底部栏左侧价格块宽度会随金额变化，
@@ -368,31 +373,46 @@ def has_buy_templates(template_dir=None) -> bool:
     return False
 
 
+# 同一批文件在一次开抢里会被底栏、票档、确认页重复加载；缓存解码结果，
+# 关键路径上不再读盘。
+_TEMPLATE_LOAD_CACHE = {}
+_TEMPLATE_PREPARE_CACHE = {}
+
+
+def _load_gray_templates(cv2, paths):
+    key = tuple(
+        (str(path), path.stat().st_mtime_ns) for path in paths
+    )
+    cached = _TEMPLATE_LOAD_CACHE.get(key)
+    if cached is not None:
+        return cached
+    templates = []
+    for path in paths:
+        image = _imread_gray(cv2, path)
+        if image is not None and image.size:
+            templates.append((path.stem, image))
+    _TEMPLATE_LOAD_CACHE[key] = templates
+    return templates
+
+
 def _load_scrcpy_templates(cv2, template_dir=None):
     """正面模板：只加载详情页底栏模板，排除负向与票档页「确定」模板。"""
     directory = buy_template_dir(template_dir)
     if not directory.is_dir():
         return []
-    templates = []
-    for path in sorted(directory.glob("*.png")):
-        if not _is_verified_buy_template(path):
-            continue
-        image = _imread_gray(cv2, path)
-        if image is not None and image.size:
-            templates.append((path.stem, image))
-    return templates
+    paths = [
+        path
+        for path in sorted(directory.glob("*.png"))
+        if _is_verified_buy_template(path)
+    ]
+    return _load_gray_templates(cv2, paths)
 
 
 def _load_named_templates(cv2, prefix, template_dir=None):
     directory = buy_template_dir(template_dir)
     if not directory.is_dir():
         return []
-    templates = []
-    for path in sorted(directory.glob(f"{prefix}*.png")):
-        image = _imread_gray(cv2, path)
-        if image is not None and image.size:
-            templates.append((path.stem, image))
-    return templates
+    return _load_gray_templates(cv2, sorted(directory.glob(f"{prefix}*.png")))
 
 
 def _load_sku_confirm_templates(cv2, template_dir=None):
@@ -410,14 +430,55 @@ def _load_scrcpy_negatives(cv2, template_dir=None):
     directory = buy_template_dir(template_dir)
     if not directory.is_dir():
         return []
-    negatives = []
-    for path in sorted(
-        directory.glob(f"{NEGATIVE_TEMPLATE_PREFIX}*.png")
+    return _load_gray_templates(
+        cv2, sorted(directory.glob(f"{NEGATIVE_TEMPLATE_PREFIX}*.png"))
+    )
+
+
+def _prepare_templates(templates, cv2):
+    """把每个尺度的全分辨率/半分辨率模板提前算好，匹配循环里只做 matchTemplate。"""
+    key = tuple(id(image) for _name, image in templates)
+    cached = _TEMPLATE_PREPARE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    prepared = []
+    for name, image in templates:
+        variants = []
+        for scale in TEMPLATE_SCALES:
+            width = max(1, int(image.shape[1] * scale))
+            height = max(1, int(image.shape[0] * scale))
+            full = (
+                image
+                if scale == 1.0
+                else cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
+            )
+            half = cv2.resize(
+                full,
+                (max(1, full.shape[1] // 2), max(1, full.shape[0] // 2)),
+                interpolation=cv2.INTER_AREA,
+            )
+            variants.append((scale, full, half))
+        prepared.append((name, variants))
+    if len(_TEMPLATE_PREPARE_CACHE) > 12:
+        _TEMPLATE_PREPARE_CACHE.clear()
+    _TEMPLATE_PREPARE_CACHE[key] = prepared
+    return prepared
+
+
+def _template_score(gray, templ, cv2):
+    if (
+        templ.size == 0
+        or templ.shape[0] > gray.shape[0]
+        or templ.shape[1] > gray.shape[1]
     ):
-        image = _imread_gray(cv2, path)
-        if image is not None and image.size:
-            negatives.append((path.stem, image))
-    return negatives
+        return -1.0
+    return float(cv2.matchTemplate(gray, templ, cv2.TM_CCOEFF_NORMED).max())
+
+
+def _note_score(stats, score, name, scale):
+    if stats is None or score < 0 or score <= stats.get("score", -1.0):
+        return
+    stats.update({"score": score, "template": name, "scale": scale})
 
 
 def button_text_allowed(text, expected_texts) -> bool:
@@ -458,24 +519,38 @@ def _read_button_text(crop, ocr_reader=None) -> str:
 
 
 def _scrcpy_template_hit(crop, templates, cv2, stats=None):
+    """先试原始尺寸；其余尺度用半分辨率淘汰，只对还有希望的尺度做全分辨率确认。"""
     if not templates:
         return False
+    prepared = _prepare_templates(templates, cv2)
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-    best = -1.0
-    for name, template in templates:
-        for scale in (0.5, 0.59, 0.67, 0.8, 1.0, 1.25, 1.5, 2.0):
-            width = max(1, int(template.shape[1] * scale))
-            height = max(1, int(template.shape[0] * scale))
-            if width > gray.shape[1] or height > gray.shape[0]:
+    for name, variants in prepared:
+        full = next((item[1] for item in variants if item[0] == 1.0), None)
+        if full is None:
+            continue
+        score = _template_score(gray, full, cv2)
+        _note_score(stats, score, name, 1.0)
+        if score >= SCRCPY_TEMPLATE_THRESHOLD:
+            return True
+    half_gray = cv2.resize(
+        gray,
+        (max(1, gray.shape[1] // 2), max(1, gray.shape[0] // 2)),
+        interpolation=cv2.INTER_AREA,
+    )
+    candidates = []
+    for name, variants in prepared:
+        for scale, full, half in variants:
+            if scale == 1.0:
                 continue
-            resized = cv2.resize(template, (width, height), interpolation=cv2.INTER_AREA)
-            scores = cv2.matchTemplate(gray, resized, cv2.TM_CCOEFF_NORMED)
-            score = float(scores.max())
-            if stats is not None and score > best:
-                best = score
-                stats.update({"score": score, "template": name, "scale": scale})
-            if score >= SCRCPY_TEMPLATE_THRESHOLD:
-                return True
+            score = _template_score(half_gray, half, cv2)
+            if score >= TEMPLATE_HALF_REJECT:
+                candidates.append((score, name, scale, full))
+    candidates.sort(reverse=True)
+    for _half_score, name, scale, full in candidates:
+        score = _template_score(gray, full, cv2)
+        _note_score(stats, score, name, scale)
+        if score >= SCRCPY_TEMPLATE_THRESHOLD:
+            return True
     return False
 
 
@@ -503,17 +578,28 @@ def _watch_fixed_button(
     screen_size,
     timeout: float,
     templates,
+    armed=None,
+    stop=None,
 ) -> bool:
-    """固定按钮区域是否已出现且可用；超时返回 False。"""
+    """固定按钮区域是否已出现且可用；超时返回 False。
+
+    armed 未置位时只抽干视频帧、不匹配，避免把上一页的按钮认成这一页。
+    stop 置位后立刻返回，方便调用方在点击前收回视频流。
+    """
     import cv2
 
     if not templates:
         return False
+    _prepare_templates(templates, cv2)
     deadline = time.monotonic() + max(timeout, 0.0)
     while time.monotonic() < deadline:
+        if stop is not None and stop.is_set():
+            return False
         frame = stream.read_latest()
         if frame is None:
             time.sleep(0.002)
+            continue
+        if armed is not None and not armed.is_set():
             continue
         crop = _sku_search_crop(frame, focus_point, screen_size, cv2)
         if crop is None:
@@ -531,6 +617,8 @@ def watch_sku_confirm(
     screen_size,
     timeout: float,
     template_dir=None,
+    armed=None,
+    stop=None,
 ) -> bool:
     """票档页「确定」按钮是否已出现且可用；模板缺失时立即返回 False。"""
     import cv2
@@ -541,6 +629,8 @@ def watch_sku_confirm(
         screen_size,
         timeout,
         _load_sku_confirm_templates(cv2, template_dir),
+        armed=armed,
+        stop=stop,
     )
 
 
@@ -550,6 +640,8 @@ def watch_submit_ready(
     screen_size,
     timeout: float,
     template_dir=None,
+    armed=None,
+    stop=None,
 ) -> bool:
     """确认页「立即提交」按钮是否已出现且可用；模板缺失时立即返回 False。"""
     import cv2
@@ -560,7 +652,24 @@ def watch_submit_ready(
         screen_size,
         timeout,
         _load_submit_templates(cv2, template_dir),
+        armed=armed,
+        stop=stop,
     )
+
+
+def preload_button_templates(template_dir=None):
+    """开售前把底栏/确定/提交模板解码并缩好，避免第一帧命中时才读盘。"""
+    import cv2
+
+    groups = (
+        _load_scrcpy_templates(cv2, template_dir),
+        _load_scrcpy_negatives(cv2, template_dir),
+        _load_sku_confirm_templates(cv2, template_dir),
+        _load_submit_templates(cv2, template_dir),
+    )
+    for templates in groups:
+        if templates:
+            _prepare_templates(templates, cv2)
 
 
 def make_scrcpy_watcher(
@@ -583,7 +692,8 @@ def make_scrcpy_watcher(
     except ImportError as exc:
         raise FlipWatchError(f"Scrcpy 运行依赖不可用：{exc}") from exc
 
-    template_root = buy_template_dir(template_dir)
+    template_root = Path(template_dir) if template_dir else SCRCPY_TEMPLATE_DIR
+    preload_button_templates(template_dir)
     templates = _load_scrcpy_templates(cv2, template_dir)
     negatives = _load_scrcpy_negatives(cv2, template_dir)
     if not templates:

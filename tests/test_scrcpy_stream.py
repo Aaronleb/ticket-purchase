@@ -13,6 +13,19 @@ from scrcpy_stream import (
 )
 
 
+def test_low_delay_decoder_uses_one_thread():
+    pytest.importorskip("av")
+    from av.codec.context import CodecContext, Flags
+
+    from scrcpy_stream import configure_low_delay
+
+    codec = CodecContext.create("h264", "r")
+    configure_low_delay(codec)
+
+    assert codec.thread_count == 1
+    assert int(codec.flags) & int(Flags.low_delay)
+
+
 def test_bundled_server_matches_official_checksum():
     path = default_server_path()
     assert path.is_file()

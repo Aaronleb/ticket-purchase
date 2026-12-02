@@ -431,6 +431,8 @@ class Handler(BaseHTTPRequestHandler):
             self._error(404, "页面不存在")
             return
         body = file_path.read_bytes()
+        if file_path.name == "index.html":
+            body = self._render_index(body)
         content_type = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
         if content_type.startswith("text/") or content_type == "application/javascript":
             content_type += "; charset=utf-8"
@@ -442,6 +444,38 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:")
         self.end_headers()
         self.wfile.write(body)
+
+    def _render_index(self, body: bytes) -> bytes:
+        """根据应用平台模式调整首页初始渲染，避免 JS 加载前显示错误面板。"""
+        html = body.decode("utf-8")
+        if self.application.android_only:
+            html = html.replace(
+                'data-platform-panel="pc"',
+                'data-platform-panel="pc" hidden',
+            )
+            html = html.replace(
+                'data-platform-panel="android" hidden',
+                'data-platform-panel="android"',
+            )
+            html = html.replace(
+                'class="active" type="button" data-platform="pc" aria-pressed="true"',
+                'type="button" data-platform="pc" aria-pressed="false"',
+            )
+            html = html.replace(
+                'type="button" data-platform="android" aria-pressed="false"',
+                'class="active" type="button" data-platform="android" aria-pressed="true"',
+            )
+            html = html.replace(
+                'id="platform-switch" class="platform-switch reveal"',
+                'id="platform-switch" class="platform-switch reveal" hidden',
+            )
+            html = html.replace("开始 PC 抢票", "开始安卓抢票")
+        elif self.application.pc_only:
+            html = html.replace(
+                'id="platform-switch" class="platform-switch reveal"',
+                'id="platform-switch" class="platform-switch reveal" hidden',
+            )
+        return html.encode("utf-8")
 
     def do_GET(self):
         self._dispatch("GET")
