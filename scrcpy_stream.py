@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import shlex
 import socket
 import struct
 import sys
@@ -10,6 +9,7 @@ from pathlib import Path
 SCRCPY_VERSION = "3.3.2"
 SERVER_SHA256 = "2ee5ca0863ef440f5b7c75856bb475c5283d0a8359cb370b1c161314fd29dfd9"
 REMOTE_SERVER = "/data/local/tmp/damai-scrcpy-server-v3.3.2.jar"
+SERVER_CLASS = "com.genymobile.scrcpy.Server"
 
 
 class ScrcpyError(RuntimeError):
@@ -111,7 +111,7 @@ class ScrcpyStream:
                     f"CLASSPATH={REMOTE_SERVER}",
                     "app_process",
                     "/",
-                    "com.genymobile.scrcpy.Server",
+                    SERVER_CLASS,
                     SCRCPY_VERSION,
                     "log_level=warn",
                     f"max_size={self.max_size}",
@@ -155,8 +155,9 @@ class ScrcpyStream:
         self._control = self._device.create_connection(network.LOCAL_ABSTRACT, "scrcpy")
         raw_name = self._recv_exact(64)
         self.device_name = raw_name.decode("utf-8", errors="replace").rstrip("\x00")
-        # Scrcpy 2.x：设备名之后是 12 字节 codec meta（codec id + 宽 + 高），
-        # 只读 4 字节会把宽高当垃圾值，并把剩余 8 字节喂给 H.264 解析器。
+        # Scrcpy（2.x / 3.x 协议一致）：设备名之后是 12 字节 codec meta
+        # （codec id + 宽 + 高）。只读 4 字节会把宽高当垃圾值，
+        # 并把剩余 8 字节喂给 H.264 解析器。
         _codec_id, width, height = struct.unpack(">III", self._recv_exact(12))
         if width and height:
             self.resolution = (width, height)
@@ -165,8 +166,9 @@ class ScrcpyStream:
         if self._device is None:
             return
         try:
+            # 按类名匹配，兼容版本升级后残留的旧 server
             self._device.shell(
-                f"pkill -f {shlex.quote(REMOTE_SERVER)} >/dev/null 2>&1 || true",
+                f"pkill -f {SERVER_CLASS} >/dev/null 2>&1 || true",
                 timeout=2,
             )
         except Exception:
