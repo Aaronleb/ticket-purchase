@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-from android_calibrate import calibrate_android_point, calibrate_negative_point
+from android_calibrate import calibrate_android_points, calibrate_negative_point
 from android_config import AndroidConfigStore
 from android_diagnostics import AndroidDiagnostics
 from android_prewarm import prewarm_ticket_page
@@ -107,13 +107,15 @@ class WebApplication:
         return config
 
     def calibrate_android(self, payload=None):
-        """识别手机当前页面，把对应按钮坐标写回配置。"""
+        """自动跳转三个页面，全部采集成功后一次性写回配置。"""
         config = self._android_config_with_form(payload)
         template_dir = self.android_store.config_path.parent / "flip-templates"
-        result = calibrate_android_point(
-            config.get("device_name", ""), template_dir=template_dir
+        result = calibrate_android_points(
+            config.get("device_name", ""),
+            template_dir=template_dir,
+            price=str(config.get("price") or ""),
         )
-        config[result["field"]] = result["point"]
+        config.update(result["points"])
         if result.get("template_path"):
             config["flip_template_dir"] = str(template_dir)
         result["config"] = self.android_store.save(config)

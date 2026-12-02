@@ -1,4 +1,5 @@
 import sys
+import threading
 
 import pytest
 
@@ -39,6 +40,9 @@ def test_config_layout_fits_a_small_laptop():
             _x, y, _w, h = spots[key]
             assert y + h <= 620
         assert spots["buy_well"][1] < spots["save_button"][1]
+        assert spots["save_button"][1] < spots["calibrate_button"][1]
+        assert spots["calibrate_button"][1] == spots["negative_button"][1]
+        assert spots["save_button"][2] > spots["calibrate_button"][2]
 
 
 def test_format_check_report_marks_failures():
@@ -110,3 +114,30 @@ def test_native_console_constructs_without_message_loop():
     assert saved["if_commit_order"] is True
     assert saved["fast_mode"] is True
     assert saved["device_name"] == "phone"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="WinForms 只在 Windows 上构建")
+def test_background_result_can_be_dispatched_to_the_ui_thread():
+    import ctypes
+
+    ctypes.windll.ole32.CoInitializeEx(None, 2)
+    from System.Windows.Forms import Application, Form
+
+    form = Form()
+    called = threading.Event()
+    try:
+        form.CreateControl()
+        _ = form.Handle
+        thread = threading.Thread(
+            target=lambda: windows_console.begin_ui_invoke(form, called.set)
+        )
+        thread.start()
+        thread.join(timeout=2)
+        assert not thread.is_alive()
+        for _ in range(20):
+            Application.DoEvents()
+            if called.wait(0.05):
+                break
+        assert called.is_set()
+    finally:
+        form.Dispose()

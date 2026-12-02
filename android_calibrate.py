@@ -1,8 +1,8 @@
 # -*- coding: UTF-8 -*-
 """开抢前采集按钮坐标和可购买按钮正面模板。
 
-识别手机当前停在哪个页面（详情页 / 选票档页 / 确认页），截图 OCR 找到
-对应按钮文字的实测中心点，写回配置对应字段。详情页只有正面识别到可购买
+支持从可购买详情页自动依次进入票档页、确认页并采集三个按钮坐标；
+确认页只读取「立即提交」位置，绝不点击提交。详情页只有正面识别到可购买
 文案才保存无 OCR 模板；通过容器坐标兜底时不会把“已预约”保存为放行模板。
 """
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from config_store import ConfigError
@@ -226,38 +227,195 @@ def calibrate_android_point(device: str, template_dir=None) -> dict:
 
     image_path = _capture_screen(device)
 
-    rows = _ocr_rows(image_path)
-    point = _find_button(rows, keywords)
-    text_confirmed = point is not None
-    if point is None and field == "buy_point":
-        point = _dump_buy_bar_center(device)
-    if point is None:
+    try:
+        rows = _ocr_rows(image_path)
+        point = _find_button(rows, keywords)
+        text_confirmed = point is not None
+        if point is None and field == "buy_point":
+            point = _dump_buy_bar_center(device)
+        if point is None:
+            raise ConfigError(
+                f"在{page_name}上没有识别到「{button_name}」按钮，"
+                "请确认页面已完全加载后重试"
+            )
+        result = {
+            "field": field,
+            "page": page_name,
+            "button": button_name,
+            "point": f"{point[0]},{point[1]}",
+            "activity": activity,
+        }
+        if field == "buy_point" and text_confirmed and template_dir:
+            result["template_path"] = _save_buy_template(image_path, point, template_dir)
+            warning = _template_warning(result["template_path"])
+            if warning:
+                result["warning"] = warning
+        elif field == "confirm_point" and text_confirmed and template_dir:
+            # 顺带生成票档页「确定」按钮模板（固定区域，不含金额）
+            result["template_path"] = _save_sku_confirm_template(
+                image_path, point, template_dir
+            )
+        elif field == "submit_point" and text_confirmed and template_dir:
+            # 确认页「立即提交」模板：首帧后命中即可点，替代固定 0.4 秒等待
+            result["template_path"] = _save_submit_template(
+                image_path, point, template_dir
+            )
+        return result
+    finally:
+        Path(image_path).unlink(missing_ok=True)
+
+
+def _tap(device: str, point) -> None:
+    _adb(
+        device,
+        "shell",
+        "input",
+        "tap",
+        str(int(point[0])),
+        str(int(point[1])),
+        timeout=10,
+    )
+
+
+def _tap_result(device: str, result: dict) -> None:
+    x, y = result["point"].split(",", 1)
+    _tap(device, (int(x), int(y)))
+
+
+def _wait_for_activity(device: str, markers, timeout: float = 20) -> tuple[str, str]:
+    deadline = time.monotonic() + timeout
+    activity = ""
+    while True:
+        activity = _foreground_activity(device)
+        marker = next((item for item in markers if item in activity), "")
+        if marker:
+            return activity, marker
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.2)
+    raise ConfigError(
+        f"等待页面跳转超时，当前页面是 {activity or '未知'}；"
+        "请确认票档已选好且按钮可点击"
+    )
+
+
+def _ocr_device(device: str) -> list[tuple[int, int, str]]:
+    image_path = _capture_screen(device)
+    try:
+        return _ocr_rows(image_path)
+    finally:
+        Path(image_path).unlink(missing_ok=True)
+
+
+def _price_amount(text: str) -> float | None:
+    match = re.search(r"\d+(?:\.\d+)?", (text or "").replace(",", ""))
+    return float(match.group()) if match else None
+
+
+def _select_ticket_price(device: str, rows, wanted: str) -> str:
+    wanted_amount = _price_amount(wanted)
+    if wanted_amount is None:
+        return ""
+    options = []
+    for x, y, text in rows:
+        if "元" in text and _price_amount(text) is not None:
+            options.append({"text": text, "point": (x, y), "soldout": False})
+    soldout_marks = [(x, y) for x, y, text in rows if "缺货" in text]
+    for mark_x, mark_y in soldout_marks:
+        same_row = [
+            (abs(mark_x - option["point"][0]), index)
+            for index, option in enumerate(options)
+            if abs(mark_y - option["point"][1]) < 60
+        ]
+        if same_row:
+            _distance, index = min(same_row)
+            options[index]["soldout"] = True
+    matches = [
+        option for option in options if _price_amount(option["text"]) == wanted_amount
+    ]
+    if not matches:
+        seen = "、".join(option["text"] for option in options) or "未识别到票档"
+        raise ConfigError(f"配置的票档「{wanted}」不在当前列表（{seen}）")
+    selected = matches[0]
+    if selected["soldout"]:
+        raise ConfigError(f"配置的票档「{wanted}」已缺货，无法自动采集")
+    _tap(device, selected["point"])
+    time.sleep(0.3)
+    return selected["text"]
+
+
+def _calibrate_expected_page(device: str, field: str, template_dir, timeout: float = 30) -> dict:
+    deadline = time.monotonic() + timeout
+    last_error = None
+    while True:
+        try:
+            result = calibrate_android_point(device, template_dir=template_dir)
+            if result["field"] == field:
+                return result
+            last_error = ConfigError(f"当前识别为{result.get('page') or '其他页面'}")
+        except ConfigError as exc:
+            last_error = exc
+        if time.monotonic() >= deadline:
+            raise ConfigError(f"等待页面加载后仍未采集到目标按钮：{last_error}")
+        time.sleep(0.3)
+
+
+def calibrate_android_points(device: str, template_dir=None, price: str = "") -> dict:
+    """从可购买详情页自动采集三个坐标，最后停在确认页且不提交订单。"""
+    if not device:
+        raise ConfigError("请先在配置里选择并保存设备名")
+    activity = _foreground_activity(device)
+    if "ProjectDetailActivity" not in activity:
         raise ConfigError(
-            f"在{page_name}上没有识别到「{button_name}」按钮，"
-            "请确认页面已完全加载后重试"
+            f"当前页面（{activity or '未知'}）不是演出详情页；"
+            "请先打开一个可购买的演出详情页"
         )
+
+    collected = []
+    buy = _calibrate_expected_page(device, "buy_point", template_dir)
+    if buy["field"] != "buy_point":
+        raise ConfigError("没有识别到详情页「立即购票」按钮")
+    collected.append(buy)
+    _tap_result(device, buy)
+
+    _activity, marker = _wait_for_activity(
+        device, ("NcovSkuActivity", "DmOrderActivity")
+    )
+    if marker == "DmOrderActivity":
+        raise ConfigError(
+            "本场直接进入了确认页，未经过选票档页，无法采集「确定」坐标；"
+            "请换一个需要选择票档的可购买演出"
+        )
+
+    selected_price = _select_ticket_price(device, _ocr_device(device), price)
+    confirm = _calibrate_expected_page(device, "confirm_point", template_dir)
+    if confirm["field"] != "confirm_point":
+        raise ConfigError("没有识别到票档页「确定」按钮")
+    collected.append(confirm)
+    _tap_result(device, confirm)
+
+    final_activity, _marker = _wait_for_activity(device, ("DmOrderActivity",))
+    submit = _calibrate_expected_page(device, "submit_point", template_dir)
+    if submit["field"] != "submit_point":
+        raise ConfigError("没有识别到确认页「立即提交」按钮")
+    collected.append(submit)
+
     result = {
-        "field": field,
-        "page": page_name,
-        "button": button_name,
-        "point": f"{point[0]},{point[1]}",
-        "activity": activity,
+        "results": collected,
+        "points": {item["field"]: item["point"] for item in collected},
+        "selected_price": selected_price,
+        "final_activity": final_activity,
+        "message": "三个按钮坐标采集完成，已停在确认页，未提交订单",
     }
-    if field == "buy_point" and text_confirmed and template_dir:
-        result["template_path"] = _save_buy_template(image_path, point, template_dir)
-        warning = _template_warning(result["template_path"])
-        if warning:
-            result["warning"] = warning
-    elif field == "confirm_point" and text_confirmed and template_dir:
-        # 顺带生成票档页「确定」按钮模板（固定区域，不含金额）
-        result["template_path"] = _save_sku_confirm_template(
-            image_path, point, template_dir
-        )
-    elif field == "submit_point" and text_confirmed and template_dir:
-        # 确认页「立即提交」模板：首帧后命中即可点，替代固定 0.4 秒等待
-        result["template_path"] = _save_submit_template(
-            image_path, point, template_dir
-        )
+    template_path = next(
+        (item.get("template_path") for item in collected if item.get("template_path")),
+        "",
+    )
+    if template_path:
+        result["template_path"] = template_path
+    warnings = [item["warning"] for item in collected if item.get("warning")]
+    if warnings:
+        result["warning"] = " ".join(warnings)
     return result
 
 

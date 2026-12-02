@@ -571,25 +571,31 @@ async function checkTimeSync() {
 $("#android-time-sync").addEventListener("click", checkTimeSync);
 
 async function calibrateAndroidPoint() {
+  if (!window.confirm("程序将自动进入票档页和确认页采集三个坐标，期间请勿操作手机；绝不会点击「立即提交」。是否继续？")) {
+    return;
+  }
   const button = $("#android-calibrate");
   const hint = $("#android-calibrate-hint");
   button.disabled = true;
-  button.textContent = "识别中…";
-  hint.textContent = "正在截图识别当前页面按钮…（首次约 5 秒，为 OCR 预热）";
+  button.textContent = "自动采集中…";
+  hint.textContent = "正在自动跳转页面并采集，请勿操作手机；全部成功后才会保存配置。";
   try {
     const result = await api("/api/android/calibrate", {
       method: "POST",
       body: JSON.stringify(readAndroidConfig()),
     });
     fillAndroidConfig(result.config);
-    hint.textContent = `已在「${result.page}」识别到「${result.button}」，坐标 ${result.point} 已写入上方输入框并保存。${result.template_path ? " 已保存无 OCR 购买按钮模板。" : ""}${result.warning ? ` ${result.warning}` : ""}`;
-    toast(`已采集「${result.button}」坐标 ${result.point}`);
+    const points = (result.results || [])
+      .map((item) => `${item.page}「${item.button}」 ${item.point}`)
+      .join("；");
+    hint.textContent = `${result.message}：${points}${result.warning ? ` ${result.warning}` : ""}`;
+    toast("三个按钮坐标已自动采集并保存");
   } catch (error) {
     hint.textContent = error.message;
     toast(error.message, true);
   } finally {
     button.disabled = false;
-    button.textContent = "采集当前页按钮坐标";
+    button.textContent = "自动跳转并采集坐标";
   }
 }
 $("#android-calibrate").addEventListener("click", calibrateAndroidPoint);

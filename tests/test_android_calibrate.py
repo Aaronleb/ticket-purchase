@@ -1,6 +1,6 @@
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 from PIL import Image
@@ -249,3 +249,141 @@ def test_sku_confirm_template_is_identical_across_amounts(tmp_path):
     )
 
     assert Image.open(one).tobytes() == Image.open(two).tobytes()
+
+
+def test_auto_calibration_navigates_without_tapping_submit(mocker, tmp_path):
+    buy = {
+        "field": "buy_point",
+        "page": "详情页",
+        "button": "立即预订",
+        "point": "100,1000",
+        "template_path": str(tmp_path / "buy.png"),
+    }
+    confirm = {
+        "field": "confirm_point",
+        "page": "选票档页",
+        "button": "确定",
+        "point": "200,1800",
+    }
+    submit = {
+        "field": "submit_point",
+        "page": "确认页",
+        "button": "立即提交",
+        "point": "300,1900",
+    }
+    mocker.patch.object(
+        android_calibrate,
+        "_foreground_activity",
+        return_value="cn.damai/.ProjectDetailActivity",
+    )
+    calibrate = mocker.patch.object(
+        android_calibrate,
+        "calibrate_android_point",
+        side_effect=[buy, confirm, submit],
+    )
+    mocker.patch.object(
+        android_calibrate,
+        "_wait_for_activity",
+        side_effect=[
+            ("cn.damai/.NcovSkuActivity", "NcovSkuActivity"),
+            ("cn.damai/.DmOrderActivity", "DmOrderActivity"),
+        ],
+    )
+    mocker.patch.object(android_calibrate, "_ocr_device", return_value=[])
+    select = mocker.patch.object(
+        android_calibrate, "_select_ticket_price", return_value="1280元"
+    )
+    tap = mocker.patch.object(android_calibrate, "_tap")
+
+    result = android_calibrate.calibrate_android_points(
+        "fake", template_dir=tmp_path, price="1280"
+    )
+
+    assert result["points"] == {
+        "buy_point": "100,1000",
+        "confirm_point": "200,1800",
+        "submit_point": "300,1900",
+    }
+    assert result["selected_price"] == "1280元"
+    assert result["final_activity"] == "cn.damai/.DmOrderActivity"
+    assert calibrate.call_count == 3
+    select.assert_called_once()
+    assert tap.call_args_list == [
+        call("fake", (100, 1000)),
+        call("fake", (200, 1800)),
+    ]
+
+
+def test_auto_calibration_rejects_direct_confirmation_without_sku(mocker):
+    buy = {"field": "buy_point", "point": "100,1000"}
+    mocker.patch.object(
+        android_calibrate,
+        "_foreground_activity",
+        return_value="cn.damai/.ProjectDetailActivity",
+    )
+    mocker.patch.object(
+        android_calibrate, "calibrate_android_point", return_value=buy
+    )
+    mocker.patch.object(
+        android_calibrate,
+        "_wait_for_activity",
+        return_value=("cn.damai/.DmOrderActivity", "DmOrderActivity"),
+    )
+    tap = mocker.patch.object(android_calibrate, "_tap")
+
+    with pytest.raises(android_calibrate.ConfigError, match="未经过选票档页"):
+        android_calibrate.calibrate_android_points("fake")
+    tap.assert_called_once_with("fake", (100, 1000))
+
+
+def test_auto_calibration_requires_a_purchasable_detail_page(mocker):
+    mocker.patch.object(
+        android_calibrate, "_foreground_activity", return_value="MainActivity"
+    )
+    calibrate = mocker.patch.object(android_calibrate, "calibrate_android_point")
+
+    with pytest.raises(android_calibrate.ConfigError, match="可购买"):
+        android_calibrate.calibrate_android_points("fake")
+    calibrate.assert_not_called()
+
+
+def test_price_selection_matches_amount_and_ignores_other_soldout_price(mocker):
+    rows = [
+        (100, 200, "680元"),
+        (400, 200, "1280元"),
+        (150, 200, "缺货"),
+    ]
+    tap = mocker.patch.object(android_calibrate, "_tap")
+
+    selected = android_calibrate._select_ticket_price("fake", rows, "1280")
+
+    assert selected == "1280元"
+    tap.assert_called_once_with("fake", (400, 200))
+
+
+def test_price_selection_rejects_missing_or_soldout_price(mocker):
+    tap = mocker.patch.object(android_calibrate, "_tap")
+    with pytest.raises(android_calibrate.ConfigError, match="不在当前列表"):
+        android_calibrate._select_ticket_price("fake", [(100, 200, "680元")], "1280")
+    with pytest.raises(android_calibrate.ConfigError, match="已缺货"):
+        android_calibrate._select_ticket_price(
+            "fake", [(400, 200, "1280元"), (450, 200, "缺货")], "1280"
+        )
+    tap.assert_not_called()
+
+
+def test_expected_page_waits_for_button_to_render(mocker):
+    expected = {"field": "confirm_point", "point": "200,1800"}
+    calibrate = mocker.patch.object(
+        android_calibrate,
+        "calibrate_android_point",
+        side_effect=[android_calibrate.ConfigError("尚未加载"), expected],
+    )
+    mocker.patch.object(android_calibrate.time, "sleep")
+
+    result = android_calibrate._calibrate_expected_page(
+        "fake", "confirm_point", None
+    )
+
+    assert result is expected
+    assert calibrate.call_count == 2

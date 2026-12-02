@@ -60,10 +60,10 @@
             <label class="field"><span>「立即提交」坐标</span><input id="android-submit-point" type="text" placeholder="例如 788,2319" autocomplete="off"></label>
           </div>
           <div class="calibrate-actions">
-            <button id="android-calibrate" class="button button-outline" type="button">采集当前页按钮坐标</button>
+            <button id="android-calibrate" class="button button-outline" type="button">自动跳转并采集坐标</button>
             <button id="android-calibrate-negative" class="button button-outline" type="button">采集「已预约」模板</button>
           </div>
-          <p id="android-calibrate-hint" class="field-hint">把大麦依次停在详情页 → 选票档页 → 确认页，每页点一次「采集当前页按钮坐标」；票档页会同时生成「确定」按钮模板（只裁右侧固定按钮，不含左侧金额）。在显示「已预约/未开售」的详情页点「采集『已预约』模板」，可保存负向模板防止开售后误点。</p>
+          <p id="android-calibrate-hint" class="field-hint">先打开一个可购买的演出详情页。自动采集会依次进入票档页和确认页，填写票档单价时自动选择对应票档，留空则沿用手机当前选择；三个坐标全部成功后一次保存，绝不会点击「立即提交」。负向模板仍需在显示「已预约/未开售」的详情页单独采集。</p>
         </details>
 
         <div class="form-footer">

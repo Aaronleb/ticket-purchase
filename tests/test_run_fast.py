@@ -1,6 +1,7 @@
 # -*- coding: UTF-8 -*-
 """极速模式：确定只点一次，提交绝不重复。"""
 import json
+import threading
 import time
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
@@ -143,25 +144,178 @@ class FakeWatcher:
         return ""
 
 
+def _finished_race():
+    race = SimpleNamespace(
+        hit=threading.Event(),
+        stop=threading.Event(),
+        done=threading.Event(),
+        thread=threading.current_thread(),
+        kind="sku",
+    )
+    race.done.set()
+    return race
+
+
+def test_button_watch_marks_done_when_template_is_unavailable(mocker):
+    bot = make_bot()
+    bot._flip_stream = object()
+    bot._adb_size = Mock(return_value=(1220, 2712))
+    bot.config.flip_template_dir = ""
+    mocker.patch("flip_watch.watch_sku_confirm", return_value=False)
+
+    race = bot._start_button_watch("sku", (950, 2562), 1.0)
+    race.thread.join(1.0)
+
+    assert race.done.is_set()
+    assert not race.hit.is_set()
+    bot._stop_button_watch()
+
+
+def test_unavailable_sku_template_falls_back_without_extra_budget():
+    bot = make_bot()
+    race = _finished_race()
+    bot._button_race = race
+    bot._seen_drawn = Mock(return_value=True)
+    bot._activity_drawn = Mock(side_effect=AssertionError("已有首帧，不应再 dumpsys"))
+
+    started = time.perf_counter()
+    assert bot._wait_button_race(
+        race, "NcovSkuActivity", "票档页", 10.0, "sku"
+    ) is False
+
+    assert time.perf_counter() - started < 0.1
+    bot._mark.assert_any_call("票档页首帧")
+    bot._mark.assert_any_call("票档页兜底点击")
+
+
+def test_unavailable_sku_template_uses_dumpsys_drawn_without_page_timeout():
+    bot = make_bot()
+    race = _finished_race()
+    bot._button_race = race
+    bot._seen_drawn = Mock(return_value=False)
+    bot._activity_drawn = Mock(return_value=True)
+
+    started = time.perf_counter()
+    assert bot._wait_button_race(
+        race, "NcovSkuActivity", "票档页", 10.0, "sku"
+    ) is False
+
+    assert time.perf_counter() - started < 0.1
+    bot._activity_drawn.assert_called_once_with("NcovSkuActivity")
+    bot._mark.assert_any_call("票档页兜底点击")
+
+
+def test_unavailable_submit_template_keeps_settle_budget():
+    bot = make_bot()
+    race = _finished_race()
+    bot._button_race = race
+    bot._seen_drawn = Mock(return_value=False)
+    page_state = {"displayed_at": time.perf_counter() - 0.04}
+
+    started = time.perf_counter()
+    assert bot._wait_button_race(
+        race,
+        "DmOrderActivity",
+        "确认页",
+        0.1,
+        "submit",
+        page_state=page_state,
+    ) is False
+
+    assert time.perf_counter() - started >= 0.04
+    bot._mark.assert_any_call("确认页首帧")
+    bot._mark.assert_any_call("确认页稳定")
+
+
+def test_button_race_probes_drawn_after_start_when_displayed_is_missing(mocker):
+    bot = make_bot()
+    race = SimpleNamespace(
+        hit=threading.Event(),
+        stop=threading.Event(),
+        done=threading.Event(),
+        thread=threading.current_thread(),
+        kind="sku",
+    )
+    bot._button_race = race
+    bot._seen_drawn = Mock(return_value=False)
+    bot._activity_drawn = Mock(return_value=True)
+    mocker.patch(
+        "damai_appium.damai_app_v2.time.perf_counter",
+        side_effect=[0.0, 0.3, 0.3],
+    )
+
+    assert bot._wait_button_race(
+        race,
+        "NcovSkuActivity",
+        "票档页",
+        0.0,
+        "sku",
+        page_state={"started_at": 0.0, "source": "started"},
+    ) is False
+
+    bot._activity_drawn.assert_called_once_with("NcovSkuActivity")
+    bot._mark.assert_any_call("票档页首帧")
+    bot._mark.assert_any_call("票档页兜底点击")
+
+
+def test_button_race_reuses_page_start_time(mocker):
+    bot = make_bot()
+    race = SimpleNamespace(
+        hit=threading.Event(),
+        stop=threading.Event(),
+        done=threading.Event(),
+        thread=threading.current_thread(),
+        kind="sku",
+    )
+    bot._button_race = race
+    bot._seen_drawn = Mock(return_value=False)
+    bot._activity_drawn = Mock(return_value=False)
+    mocker.patch("damai_appium.damai_app_v2.PAGE_DRAWN_TIMEOUT", 0.05)
+    mocker.patch("damai_appium.damai_app_v2.time.perf_counter", return_value=100.0)
+
+    assert bot._wait_button_race(
+        race,
+        "NcovSkuActivity",
+        "票档页",
+        0.0,
+        "sku",
+        page_state={"started_at": 95.0, "source": "started"},
+    ) is False
+
+    bot._mark.assert_any_call("票档页首帧超时")
+    bot._mark.assert_any_call("票档页兜底点击")
+
+
 def test_wait_any_activity_uses_event_without_dumpsys():
     bot = DamaiBot.__new__(DamaiBot)
     bot._activity_watch = FakeWatcher(displayed={"DmOrderActivity"})
     bot._foreground_activity = Mock(side_effect=AssertionError("不应再轮询"))
+    page_state = {}
 
     assert bot._wait_any_activity(
-        ("DmOrderActivity",), time.perf_counter() + 1.0
+        ("DmOrderActivity",),
+        time.perf_counter() + 1.0,
+        page_state=page_state,
     ) == "DmOrderActivity"
+    assert page_state["source"] == "displayed"
+    assert page_state["marker"] == "DmOrderActivity"
+    assert "displayed_at" in page_state
 
 
 def test_wait_any_activity_falls_back_to_one_dumpsys():
     bot = DamaiBot.__new__(DamaiBot)
     bot._activity_watch = FakeWatcher()
     bot._foreground_activity = Mock(return_value="cn.damai/.DmOrderActivity")
+    page_state = {}
 
     assert bot._wait_any_activity(
-        ("DmOrderActivity",), time.perf_counter() + 0.01
+        ("DmOrderActivity",),
+        time.perf_counter() + 0.01,
+        page_state=page_state,
     ) == "DmOrderActivity"
     assert bot._foreground_activity.call_count == 1
+    assert page_state["source"] == "foreground"
+    assert "foreground_at" in page_state
 
 
 def test_wait_drawn_uses_event_signal():

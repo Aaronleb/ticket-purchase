@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import queue
 import threading
 from datetime import datetime
@@ -90,6 +91,12 @@ def format_diagnostic(report: dict) -> str:
     return "\n".join(lines) or json.dumps(report, ensure_ascii=False)
 
 
+def begin_ui_invoke(form, action) -> None:
+    from System import Action
+
+    form.BeginInvoke(Action(action))
+
+
 def sale_time_text(value) -> str:
     """DateTimePicker 的值转成配置使用的本地时间字符串。"""
     text = str(value.ToString("yyyy-MM-ddTHH:mm:ss"))
@@ -142,9 +149,11 @@ def layout_config_positions(card_width: int, card_height: int, server_visible: b
     positions["confirm_well"] = (xs[1], y, col, field_h)
     positions["submit_well"] = (xs[2], y, col, field_h)
     y += field_h + 10
-    positions["save_button"] = (xs[0], y, col, 36)
-    positions["calibrate_button"] = (xs[1], y, col, 36)
-    positions["negative_button"] = (xs[2], y, col, 36)
+    positions["save_button"] = (pad, y, inner, 36)
+    y += 48
+    half = (inner - gap) // 2
+    positions["calibrate_button"] = (pad, y, half, 36)
+    positions["negative_button"] = (pad + half + gap, y, half, 36)
     y += 36
     positions["content_bottom"] = y
     hint_top = max(y + 16, card_height - 48)
@@ -463,7 +472,7 @@ def run_native_console(application, *, start=True) -> dict | None:
         return button
 
     save_button = make_button(config_card, "保存配置", "outline")
-    calibrate_button = make_button(config_card, "采集当前页坐标", "outline")
+    calibrate_button = make_button(config_card, "自动采集坐标", "outline")
     negative_button = make_button(config_card, "采集已预约模板", "outline")
     hint_label = add_label(
         config_card,
@@ -700,7 +709,7 @@ def run_native_console(application, *, start=True) -> dict | None:
     def ui(action):
         if state["closed"] or form.IsDisposed:
             return
-        form.BeginInvoke(action)
+        begin_ui_invoke(form, action)
 
     def set_message(text, error=False):
         message_label.Text = text
@@ -824,15 +833,26 @@ def run_native_console(application, *, start=True) -> dict | None:
             except Exception as exc:  # noqa: BLE001 - 界面要显示具体失败原因
                 ui(lambda exc=exc: set_message(f"{type(exc).__name__}: {exc}", error=True))
             else:
-                ui(lambda result=result: done(result))
+                def complete():
+                    try:
+                        done(result)
+                    except Exception:
+                        logging.exception("界面回调执行失败")
+
+                try:
+                    ui(complete)
+                except Exception:
+                    logging.exception("无法更新界面")
             finally:
                 state["busy"] = False
 
         threading.Thread(target=runner, daemon=True).start()
 
     def save_config(_sender, _args):
+        config = current_config()
+
         def work():
-            return application.android_store.save(current_config())
+            return application.android_store.save(config)
 
         def done(saved):
             fill_config(saved)
@@ -853,8 +873,10 @@ def run_native_console(application, *, start=True) -> dict | None:
         background(application.list_android_devices, done)
 
     def check_environment(_sender, _args):
+        config = current_config()
+
         def work():
-            application.android_store.save(current_config())
+            application.android_store.save(config)
             return application.check_android()
 
         def done(report):
@@ -873,6 +895,10 @@ def run_native_console(application, *, start=True) -> dict | None:
             MessageBox.Show(text, title, MessageBoxButtons.OK, MessageBoxIcon.Information)
 
         background(work, done)
+
+    def show_config_report(title, operation):
+        config = current_config()
+        show_report(title, lambda: operation(config))
 
     def start_grab(_sender, _args):
         config = current_config()
@@ -899,30 +925,55 @@ def run_native_console(application, *, start=True) -> dict | None:
         background(application.manager.stop, done)
 
     def calibrate(_sender, _args):
+        answer = MessageBox.Show(
+            "程序将从当前可购买详情页自动进入票档页和确认页，采集三个按钮坐标。"
+            "期间请勿操作手机；程序绝不会点击「立即提交」。是否继续？",
+            "自动采集坐标",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Information,
+        )
+        if answer != DialogResult.Yes:
+            return
+        config = current_config()
+        set_message("正在自动跳转并采集坐标，请勿操作手机…")
+
         def done(result):
             fill_config(result.get("config") or {})
-            set_message(f"已采集「{result.get('button')}」坐标 {result.get('point')}")
+            points = "\n".join(
+                f"{item.get('page')}「{item.get('button')}」：{item.get('point')}"
+                for item in result.get("results") or []
+            )
+            warning = result.get("warning") or ""
+            append_log(
+                {
+                    "time": "",
+                    "text": f"{result.get('message') or '坐标采集完成'}\n{points}\n{warning}",
+                }
+            )
+            set_message("坐标自动采集完成，未提交订单")
 
-        background(lambda: application.calibrate_android(current_config()), done)
+        background(lambda: application.calibrate_android(config), done)
 
     def calibrate_negative(_sender, _args):
+        config = current_config()
+
         def done(result):
             fill_config(result.get("config") or {})
             set_message(f"已保存负向模板 {result.get('template_path') or ''}")
 
-        background(lambda: application.calibrate_negative(current_config()), done)
+        background(lambda: application.calibrate_negative(config), done)
 
     save_button.Click += save_config
     refresh_button.Click += refresh_devices
     check_button.Click += check_environment
-    network_button.Click += lambda sender, args: show_report(
-        "网络测试", lambda: application.network_test_android(current_config())
+    network_button.Click += lambda sender, args: show_config_report(
+        "网络测试", application.network_test_android
     )
-    performance_button.Click += lambda sender, args: show_report(
-        "设备性能测试", lambda: application.performance_test_android(current_config())
+    performance_button.Click += lambda sender, args: show_config_report(
+        "设备性能测试", application.performance_test_android
     )
-    prewarm_button.Click += lambda sender, args: show_report(
-        "预热票档页", lambda: application.prewarm_android(current_config())
+    prewarm_button.Click += lambda sender, args: show_config_report(
+        "预热票档页", application.prewarm_android
     )
     sync_button.Click += lambda sender, args: show_report(
         "对时检查", application.time_sync_android

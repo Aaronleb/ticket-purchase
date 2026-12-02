@@ -219,14 +219,10 @@ class AndroidApiTests(unittest.TestCase):
         self.request("PUT", "/api/android/config", valid_android_config())
         expected_dir = (self.appium_dir / "flip-templates").resolve()
         result = {
-            "field": "buy_point",
-            "page": "详情页",
-            "button": "立即预订",
-            "point": "500,1800",
-            "activity": "ProjectDetailActivity",
+            "points": {"buy_point": "500,1800"},
             "template_path": str(expected_dir / "buy.png"),
         }
-        with patch("app.calibrate_android_point", return_value=result) as calibrate:
+        with patch("app.calibrate_android_points", return_value=result) as calibrate:
             status, saved = self.request("POST", "/api/android/calibrate")
 
         self.assertEqual(status, 200)
@@ -239,15 +235,9 @@ class AndroidApiTests(unittest.TestCase):
         self.request(
             "PUT", "/api/android/config", {**valid_android_config(), "ticket_count": 1}
         )
-        result = {
-            "field": "submit_point",
-            "page": "确认页",
-            "button": "立即提交",
-            "point": "941,2562",
-            "activity": "DmOrderActivity",
-        }
+        result = {"points": {"submit_point": "941,2562"}}
         payload = {**valid_android_config(), "ticket_count": 2}
-        with patch("app.calibrate_android_point", return_value=result):
+        with patch("app.calibrate_android_points", return_value=result):
             status, saved = self.request(
                 "POST", "/api/android/calibrate", payload
             )
@@ -257,6 +247,23 @@ class AndroidApiTests(unittest.TestCase):
         self.assertEqual(saved["config"]["submit_point"], "941,2562")
         _, loaded = self.request("GET", "/api/android/config")
         self.assertEqual(loaded["ticket_count"], 2)
+
+    def test_android_auto_calibration_failure_does_not_save_partial_config(self):
+        self.request(
+            "PUT", "/api/android/config", {**valid_android_config(), "ticket_count": 1}
+        )
+        with patch(
+            "app.calibrate_android_points", side_effect=ConfigError("跳转失败")
+        ):
+            status, error = self.request(
+                "POST",
+                "/api/android/calibrate",
+                {**valid_android_config(), "ticket_count": 2},
+            )
+        self.assertEqual(status, 400)
+        self.assertIn("跳转失败", error["error"])
+        _, loaded = self.request("GET", "/api/android/config")
+        self.assertEqual(loaded["ticket_count"], 1)
 
     def test_android_negative_calibration_saves_template_without_touching_points(self):
         self.request("PUT", "/api/android/config", valid_android_config())
