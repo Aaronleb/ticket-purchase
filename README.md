@@ -119,7 +119,12 @@ appium --address 127.0.0.1 --port 4723
 
 用 `adb devices` 确认设备在线，输出第一列就是控制台需要填写的设备名。在控制台选择“安卓”，填写设备、购票数量和抢购时间，保存后点击“检查安卓环境”。检查通过后再开始；程序会自动等待到设定时间，关闭自动提交时，脚本会停在订单确认页。
 
-控制台还提供“网络测试”和“设备性能测试”：前者只读 ping、丢包、抖动与 Wi-Fi 信号，后者只读内存、温度、动画、帧率和大麦进程状态，都不会修改设备。每次抢票结束后会输出分段耗时表和一行 `[TIMING]` JSON，页面据此展示普通模式/极速模式的放行、票档页、确认页与提交耗时。
+控制台还提供“网络测试”和“设备性能测试”：前者只读 ping、丢包、抖动与 Wi-Fi 信号，后者只读内存、温度、动画、帧率和大麦进程状态，都不会修改设备。每次抢票结束后会输出分段耗时表和一行 `[TIMING]` JSON，页面据此展示普通模式/极速模式的放行、票档页、确认页与提交耗时。关键路径字段包括 `release_to_buy_tap_ms`、`buy_tap_to_confirm_page_ms`、`confirm_page_to_submit_tap_ms`、`submit_tap_to_result_ms` 和 `release_to_submit_ms`；多次运行可汇总分析：
+
+```bash
+python tools/analyze_timing.py .runtime/web-console.log
+python tools/analyze_timing.py run.log --json
+```
 
 安卓配置写入 `damai_appium/config.jsonc`。该文件含本机设备序列号、场次和观演人，已被 `.gitignore` 忽略；首次使用从模板复制：
 

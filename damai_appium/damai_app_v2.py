@@ -683,7 +683,7 @@ class DamaiBot:
         print(f"[耗时] {label}：{elapsed:.2f} 秒")
 
     def _print_timing_summary(self):
-        """输出分段耗时表和 [TIMING] JSON，供控制台渲染耗时评估。"""
+        """输出分段耗时表和 [TIMING] JSON，供控制台/分析工具定位瓶颈。"""
         timings = getattr(self, "_timings", [])
         if not timings:
             return
@@ -695,18 +695,69 @@ class DamaiBot:
             )
             previous = max(previous, elapsed)
         total_ms = max(0, round(timings[-1][1] * 1000))
+        # 同名阶段只取第一次（例如“点击确定”和“补点确定”是两件事）
+        marks = {}
+        for label, elapsed in timings:
+            marks.setdefault(label, max(0, round(elapsed * 1000)))
+
+        def between(start, end):
+            if start in marks and end in marks:
+                return max(0, marks[end] - marks[start])
+            return None
+
+        buy_tap = marks.get("点击底栏完成")
+        confirm_page = marks.get("确认页可点")
+        submit_tap = marks.get("点击立即提交")
+        submit_result = marks.get("提交结果")
+        key_path = {
+            "release_to_buy_tap_ms": buy_tap,
+            "buy_tap_to_confirm_page_ms": between("点击底栏完成", "确认页可点"),
+            "confirm_page_to_submit_tap_ms": between("确认页可点", "点击立即提交"),
+            "submit_tap_to_result_ms": between("点击立即提交", "提交结果"),
+            "release_to_submit_ms": submit_tap,
+            "release_to_result_ms": submit_result,
+        }
+        budgets = {
+            "release_to_buy_tap_ms": 200,
+            "buy_tap_to_confirm_page_ms": 1500,
+            "confirm_page_to_submit_tap_ms": 800,
+        }
+        over_budget = [
+            name
+            for name, budget in budgets.items()
+            if key_path.get(name) is not None and key_path[name] > budget
+        ]
         flow = getattr(self, "_flow", "normal")
         flow_label = "极速模式" if flow == "fast" else "普通模式"
         print(f"── 耗时评估（{flow_label}）──")
         for stage in stages:
             print(f"  {stage['label']}：{stage['ms'] / 1000:.3f} 秒")
         print(f"  合计：{total_ms / 1000:.3f} 秒")
+        pieces = []
+        for name, label in (
+            ("release_to_buy_tap_ms", "放行→底栏"),
+            ("buy_tap_to_confirm_page_ms", "底栏→确认页"),
+            ("confirm_page_to_submit_tap_ms", "确认页→提交"),
+            ("submit_tap_to_result_ms", "提交→结果"),
+            ("release_to_submit_ms", "放行→提交"),
+        ):
+            value = key_path.get(name)
+            if value is not None:
+                pieces.append(f"{label} {value}ms")
+        if pieces:
+            print("[关键路径] " + " | ".join(pieces))
+        if over_budget:
+            print("[超预算] " + "、".join(over_budget))
         config = getattr(self, "config", None)
         payload = {
             "flow": flow,
             "flow_label": flow_label,
             "total_ms": total_ms,
             "stages": stages,
+            "marks_ms": marks,
+            "key_path_ms": key_path,
+            "budget_ms": budgets,
+            "over_budget": over_budget,
             "submitted": bool(getattr(self, "_submit_attempted", False)),
             "submit_verified": getattr(self, "_submit_verified", None),
             "dry_run": bool(getattr(config, "dry_run", False)),
@@ -1696,6 +1747,7 @@ class DamaiBot:
             "DmOrderActivity", time.perf_counter() + SUBMIT_VERIFY_TIMEOUT
         )
         self._submit_verified = left
+        self._mark("提交结果")
         if left:
             print("提交后已离开确认页，请在大麦 App 订单记录确认")
         else:

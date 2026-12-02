@@ -696,3 +696,40 @@ def test_submit_records_intent_before_click(tmp_path):
     assert active["attempts"] == 1
     assert active["submit_attempted_at"]
     assert tapped(bot)[-1] == (941, 2563)
+
+
+def test_timing_summary_reports_key_path(capsys):
+    bot = DamaiBot.__new__(DamaiBot)
+    bot._timings = [
+        ("点击底栏完成", 0.050),
+        ("票档页可点", 0.350),
+        ("点击确定", 0.450),
+        ("确认页可点", 1.200),
+        ("点击立即提交", 1.550),
+        ("提交结果", 1.750),
+    ]
+    bot._started_at = 0.0
+    bot._flow = "fast"
+    bot._submit_attempted = True
+    bot._submit_verified = True
+    bot._submit_intent = None
+    bot._device_profile = None
+    bot.config = SimpleNamespace(dry_run=False, run_now=False)
+
+    bot._print_timing_summary()
+
+    lines = capsys.readouterr().out.splitlines()
+    payload = json.loads(
+        next(line for line in lines if line.startswith("[TIMING] "))[
+            len("[TIMING] ") :
+        ]
+    )
+    key_path = payload["key_path_ms"]
+    assert key_path["release_to_buy_tap_ms"] == 50
+    assert key_path["buy_tap_to_confirm_page_ms"] == 1150
+    assert key_path["confirm_page_to_submit_tap_ms"] == 350
+    assert key_path["submit_tap_to_result_ms"] == 200
+    assert key_path["release_to_submit_ms"] == 1550
+    assert payload["total_ms"] == 1750
+    assert payload["over_budget"] == []
+    assert any(line.startswith("[关键路径] ") for line in lines)

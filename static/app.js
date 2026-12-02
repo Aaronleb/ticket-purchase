@@ -420,6 +420,23 @@ function renderTiming(data) {
     ? "链路：详情页 → 票档页 → 确认页（2 跳；票档页是额外的页面跳转）"
     : "链路：详情页 → 确认页（1 跳，已跳过票档页）";
   container.append(chain);
+  const keyPath = data.key_path_ms;
+  if (keyPath && typeof keyPath === "object") {
+    const path = document.createElement("div");
+    path.className = "timing-chain";
+    const labels = [
+      ["release_to_buy_tap_ms", "放行→底栏"],
+      ["buy_tap_to_confirm_page_ms", "底栏→确认页"],
+      ["confirm_page_to_submit_tap_ms", "确认页→提交"],
+      ["submit_tap_to_result_ms", "提交→结果"],
+      ["release_to_submit_ms", "放行→提交"],
+    ];
+    const parts = labels
+      .filter(([key]) => Number.isFinite(Number(keyPath[key])))
+      .map(([key, label]) => `${label} ${Math.round(Number(keyPath[key]))}ms`);
+    path.textContent = parts.length ? `关键路径：${parts.join(" | ")}` : "";
+    if (path.textContent) container.append(path);
+  }
   const rows = document.createElement("div");
   rows.className = "timing-rows";
   const total = Math.max(Number(data.total_ms || 0), 1);
