@@ -153,7 +153,7 @@ class ActivityWatcher:
         if parsed is None:
             return False
         kind, name = parsed
-        now = time.monotonic()
+        now = time.perf_counter()
         with self._cond:
             self._events.append((now, kind, name, line.rstrip()))
             if len(self._events) > _MAX_EVENTS:

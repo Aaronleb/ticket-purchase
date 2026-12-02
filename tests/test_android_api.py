@@ -189,12 +189,12 @@ class AndroidApiTests(unittest.TestCase):
     def test_failed_environment_check_prevents_start(self):
         report = {
             "ok": False,
-            "checks": [{"id": "server", "label": "Appium 服务", "ok": False, "message": "未启动"}],
+            "checks": [{"id": "device", "label": "安卓设备", "ok": False, "message": "未连接设备"}],
         }
         with patch.object(self.server.application.android_environment, "check", return_value=report):
             status, error = self.request("POST", "/api/android/start", valid_android_config())
         self.assertEqual(status, 400)
-        self.assertIn("Appium 服务", error["error"])
+        self.assertIn("安卓设备", error["error"])
         self.assertFalse(self.server.application.manager.snapshot()["running"])
 
     def test_android_start_executes_entry_in_appium_directory(self):

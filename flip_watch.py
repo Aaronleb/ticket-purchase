@@ -3,7 +3,8 @@
 
 Scrcpy 持续视频帧只保留最新帧并裁剪购买栏；区域未变化时不执行匹配，
 变化后只接受“立即预订／立即购票／立即购买”正面模板命中。极速模式不调用
-OCR，也不把像素变化、“已预约”或未知画面当作放行信号。开售时刻之后如果
+OCR，也不把像素变化、“已预约”或未知画面当作放行信号；传入 expected_texts
+时会在模板命中后 OCR 一次，拒绝“立即预订”等未授权文案。开售时刻之后如果
 模板全部未命中，而底栏相对开售前发生了稳定的大幅翻转，则自动补采当前帧
 为新模板并立即放行；落盘在后台线程，不占用点击路径。文件末尾的 u2 OCR
 实现仅保留给旧调用方，不参与极速模式。
@@ -279,7 +280,7 @@ def _save_auto_template_async(image, directory, cv2):
         try:
             directory.mkdir(parents=True, exist_ok=True)
             destination = directory / f"auto-{int(time.time() * 1000)}.png"
-            cv2.imwrite(str(destination), image)
+            _imwrite_png(cv2, destination, image)
             existing = sorted(
                 directory.glob("auto-*.png"),
                 key=lambda path: path.stat().st_mtime,
@@ -303,7 +304,7 @@ def _save_live_template_async(image, directory, cv2):
             destination = directory / "buy-live.png"
             if destination.exists():
                 return
-            cv2.imwrite(str(destination), image)
+            _imwrite_png(cv2, destination, image)
             print(f"已保存开售态底栏模板：{destination.name}")
         except Exception:
             # 模板只是下次提速，失败不影响本次放行
@@ -313,6 +314,63 @@ def _save_live_template_async(image, directory, cv2):
 
 
 NEGATIVE_TEMPLATE_PREFIX = "negative-"
+# 自动补采/开售瞬间落盘的模板没有经过文字校验，可能把“立即预订”等状态
+# 当成“立即购票”存下来；默认不把它们当作放行依据，只保留作现场取证。
+UNVERIFIED_TEMPLATE_PREFIXES = ("auto-",)
+UNVERIFIED_TEMPLATE_STEMS = {"buy-live"}
+
+
+def _is_verified_buy_template(path: Path) -> bool:
+    stem = path.stem
+    if stem.startswith(NEGATIVE_TEMPLATE_PREFIX) or stem.startswith("sku-"):
+        return False
+    if stem.startswith(UNVERIFIED_TEMPLATE_PREFIXES) or stem in UNVERIFIED_TEMPLATE_STEMS:
+        return False
+    return True
+
+
+def _imread_gray(cv2, path):
+    """读灰度模板；用字节流绕过 OpenCV 在 Windows 中文路径下的打开失败。"""
+    import numpy as np
+
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    if not data:
+        return None
+    return cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
+
+
+def _imwrite_png(cv2, path, image) -> bool:
+    """写 PNG；同样走字节流，避免 Windows 中文用户名导致 cv2.imwrite 静默失败。"""
+    ok, buffer = cv2.imencode(".png", image)
+    if not ok:
+        return False
+    Path(path).write_bytes(buffer.tobytes())
+    return True
+
+
+def buy_template_dir(template_dir=None) -> Path:
+    """底栏模板目录：优先使用校准目录，未配置时用随包资源目录。"""
+    return Path(template_dir) if template_dir else SCRCPY_TEMPLATE_DIR
+
+
+def has_buy_templates(template_dir=None) -> bool:
+    """启动前快速检查底栏正面模板是否存在且是有效 PNG（不加载 OpenCV）。"""
+    directory = buy_template_dir(template_dir)
+    if not directory.is_dir():
+        return False
+    for path in directory.glob("*.png"):
+        if not _is_verified_buy_template(path):
+            continue
+        try:
+            with path.open("rb") as handle:
+                if handle.read(8) == b"\x89PNG\r\n\x1a\n":
+                    return True
+        except OSError:
+            continue
+    return False
 
 
 # 同一批文件在一次开抢里会被底栏、票档、确认页重复加载；缓存解码结果，
@@ -330,7 +388,7 @@ def _load_gray_templates(cv2, paths):
         return cached
     templates = []
     for path in paths:
-        image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+        image = _imread_gray(cv2, path)
         if image is not None and image.size:
             templates.append((path.stem, image))
     _TEMPLATE_LOAD_CACHE[key] = templates
@@ -339,20 +397,19 @@ def _load_gray_templates(cv2, paths):
 
 def _load_scrcpy_templates(cv2, template_dir=None):
     """正面模板：只加载详情页底栏模板，排除负向与票档页「确定」模板。"""
-    directory = Path(template_dir) if template_dir else SCRCPY_TEMPLATE_DIR
+    directory = buy_template_dir(template_dir)
     if not directory.is_dir():
         return []
     paths = [
         path
         for path in sorted(directory.glob("*.png"))
-        if not path.stem.startswith(NEGATIVE_TEMPLATE_PREFIX)
-        and not path.stem.startswith("sku-")
+        if _is_verified_buy_template(path)
     ]
     return _load_gray_templates(cv2, paths)
 
 
 def _load_named_templates(cv2, prefix, template_dir=None):
-    directory = Path(template_dir) if template_dir else SCRCPY_TEMPLATE_DIR
+    directory = buy_template_dir(template_dir)
     if not directory.is_dir():
         return []
     return _load_gray_templates(cv2, sorted(directory.glob(f"{prefix}*.png")))
@@ -370,7 +427,7 @@ def _load_submit_templates(cv2, template_dir=None):
 
 def _load_scrcpy_negatives(cv2, template_dir=None):
     """负向模板：命中“已预约/未开售”时拒绝放行。"""
-    directory = Path(template_dir) if template_dir else SCRCPY_TEMPLATE_DIR
+    directory = buy_template_dir(template_dir)
     if not directory.is_dir():
         return []
     return _load_gray_templates(
@@ -422,6 +479,43 @@ def _note_score(stats, score, name, scale):
     if stats is None or score < 0 or score <= stats.get("score", -1.0):
         return
     stats.update({"score": score, "template": name, "scale": scale})
+
+
+def button_text_allowed(text, expected_texts) -> bool:
+    """OCR 文本是否命中允许的按钮文案；空文本一律拒绝。"""
+    normalized = "".join(str(text or "").split())
+    if not normalized:
+        return False
+    expected = [str(item).strip() for item in (expected_texts or ()) if str(item).strip()]
+    if not expected:
+        return True
+    return any(item in normalized for item in expected)
+
+
+def _warm_up_ocr():
+    """后台预热 OCR，避免首次识别在放行关键路径上加载模型。"""
+    try:
+        import ocr_tool
+
+        ocr_tool.warmup()
+    except Exception:  # noqa: BLE001 - 预热失败不影响主流程
+        pass
+
+
+def _read_button_text(crop, ocr_reader=None) -> str:
+    """读取底栏按钮文字；OCR 不可用时返回空串，由调用方按失败处理。"""
+    if ocr_reader is not None:
+        try:
+            return str(ocr_reader(crop) or "")
+        except Exception:  # noqa: BLE001 - 自定义 OCR 失败只返回空
+            return ""
+    try:
+        import ocr_tool
+
+        rows = ocr_tool.recognize_array(crop)
+    except Exception:  # noqa: BLE001 - OCR 缺失时拒绝放行，不盲点
+        return ""
+    return "".join(row[3] for row in rows)
 
 
 def _scrcpy_template_hit(crop, templates, cv2, stats=None):
@@ -584,8 +678,14 @@ def make_scrcpy_watcher(
     screen_size=None,
     template_dir=None,
     keep_alive: bool = False,
+    expected_texts=None,
+    ocr_reader=None,
 ):
-    """接收 Scrcpy 最新帧；模板命中即放行，开售时刻后模板未命中时自动补采放行。"""
+    """接收 Scrcpy 最新帧；模板命中且按钮文字匹配时放行。
+
+    ``expected_texts`` 非空时，模板命中后必须 OCR 确认按钮文字属于允许列表；
+    这是为了区分“立即购票/立即购买”和“立即预订”这类灰度模板无法区分的状态。
+    """
     try:
         import cv2
         from scrcpy_stream import ScrcpyError, ScrcpyStream
@@ -600,6 +700,14 @@ def make_scrcpy_watcher(
         raise FlipWatchError(
             f"未找到可购买按钮模板：{template_root}；请先校准可购买详情页"
         )
+    expected = tuple(
+        str(item).strip() for item in (expected_texts or ()) if str(item).strip()
+    )
+    if expected and ocr_reader is None:
+        # 开售前预热：首次 OCR 要加载模型，冷启动会直接吃掉放行后的几百毫秒
+        threading.Thread(
+            target=_warm_up_ocr, name="ocr-warmup", daemon=True
+        ).start()
 
     stream = ScrcpyStream(device)
     try:
@@ -617,6 +725,8 @@ def make_scrcpy_watcher(
         last_change_at = None
         dim_warned = False
         negative_warned = False
+        text_warned = False
+        last_text_check_at = 0.0
         best_after_target = -1.0
         best_after_scale = None
         # 没有按钮坐标时无法确认翻转区域，不启用自动补采放行
@@ -675,6 +785,16 @@ def make_scrcpy_watcher(
                             print("模板命中，但底栏仍是灰暗色（未开售/已预约），继续等待翻转")
                             dim_warned = True
                         continue
+                    if expected:
+                        text = _read_button_text(crop, ocr_reader)
+                        if not button_text_allowed(text, expected):
+                            if not text_warned:
+                                print(
+                                    f"模板命中，但 OCR 文本「{text or '空'}」不在允许列表 "
+                                    f"{list(expected)}，继续等待"
+                                )
+                                text_warned = True
+                            continue
                     if now >= target_at:
                         print(
                             f"底栏模板命中：score={stats.get('score', 0):.3f} "
@@ -698,6 +818,13 @@ def make_scrcpy_watcher(
                     continue
                 if not _button_is_enabled(frame, focus_point, screen_size, cv2):
                     continue
+                if expected:
+                    if now - last_text_check_at < 0.25:
+                        continue
+                    last_text_check_at = now
+                    text = _read_button_text(crop, ocr_reader)
+                    if not button_text_allowed(text, expected):
+                        continue
                 delta = float(cv2.absdiff(small, baseline).mean())
                 if (
                     delta < AUTO_CAPTURE_DIFF_THRESHOLD
@@ -728,7 +855,7 @@ def make_scrcpy_watcher(
     # 保持视频流存活时，把句柄交给调用方，由抢票流程在提交/超时/异常时统一关闭
     watch.stream = stream
     watch.close = stream.stop
-    return "Scrcpy 实时帧+按钮模板（无 OCR）", watch
+    return "Scrcpy 实时帧+按钮模板+文字校验", watch
 
 
 def make_flip_watcher(device: str, ocr_tool=None):

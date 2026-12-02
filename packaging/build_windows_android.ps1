@@ -178,7 +178,7 @@ if (-not (Test-Path -LiteralPath $extensionsManifest)) {
 Write-Step "Copy Android worker sources"
 $ticketProject = Join-Path $runtime "ticket-purchase\damai_appium"
 New-Item -ItemType Directory -Force -Path $ticketProject | Out-Null
-foreach ($name in @("__init__.py", "config.py", "sale_clock.py", "damai_app_v2.py")) {
+foreach ($name in @("__init__.py", "config.py", "sale_clock.py", "damai_app_v2.py", "device_profile.py", "submit_journal.py")) {
     Copy-Item -LiteralPath (Join-Path $Root "damai_appium\$name") -Destination $ticketProject -Force
 }
 # 只带源码，不带开发机上的配置、登录态和校准模板

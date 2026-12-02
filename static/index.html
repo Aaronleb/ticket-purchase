@@ -85,14 +85,14 @@
       <form id="android-config-form" class="card config-card reveal reveal-delay-1" data-platform-panel="android" hidden>
         <div class="card-heading">
           <div><p class="section-number">01 / DEVICE</p><h2>安卓配置</h2></div>
-          <span class="card-tag">ANDROID · APPIUM</span>
+          <span class="card-tag">ANDROID · ADB</span>
         </div>
 
         <input id="android-flip-template-dir" type="hidden">
 
         <label id="android-server-field" class="field field-full">
-          <span>Appium 服务地址 <b>必填</b></span>
-          <input id="android-server-url" type="url" placeholder="http://127.0.0.1:4723" autocomplete="off" required>
+          <span>Appium 服务地址（旧版兼容，可留默认）</span>
+          <input id="android-server-url" type="url" placeholder="http://127.0.0.1:4723" autocomplete="off">
         </label>
 
         <div class="field-grid">
@@ -154,7 +154,7 @@
               <div><strong id="android-prep-title">手动准备手机</strong><p id="android-runtime-status">安卓端不读取 PC Cookie</p></div>
             </div>
             <ol class="device-prep">
-              <li id="android-appium-prep">启动 Appium 服务并连接设备</li>
+              <li id="android-appium-prep">连接手机并允许 USB 调试授权</li>
               <li>在大麦 App 登录，完成场次、票档和观演人预约</li>
               <li>停在目标详情页，保持 Mac 与手机唤醒并启用系统自动校时</li>
             </ol>

@@ -73,7 +73,7 @@ function fillConfig(config) {
 function readAndroidConfig() {
   return {
     ...currentAndroidConfig,
-    server_url: $("#android-server-url").value.trim(),
+    server_url: $("#android-server-url").value.trim() || "http://127.0.0.1:4723",
     device_name: $("#android-device-name").value.trim(),
     platform_version: $("#android-platform-version").value.trim(),
     ticket_count: Number($("#android-ticket-count").value),
@@ -158,9 +158,7 @@ function setPlatform(platform, force = false) {
   $("#start-label").textContent = android ? "开始安卓抢票" : "开始 PC 抢票";
   $("#check-button").textContent = android ? "检查安卓环境" : "运行环境自检";
   $("#check-hint").textContent = android
-    ? managedAppium
-      ? "检查内置 Appium、ADB、设备与大麦 App，无需手动启动服务。"
-      : "检查 Appium 客户端、服务、ADB 设备与大麦 App。服务命令：appium --address 127.0.0.1 --port 4723"
+    ? "检查 ADB、设备与大麦 App；Appium 仅为旧版兼容，不影响启动。"
     : "自检会检查 Python、Selenium、Chrome 与 ChromeDriver。";
   $("#android-check-results").hidden = !android || !$("#android-check-results").children.length;
 }
@@ -171,7 +169,7 @@ function updateStatus(status) {
   const platforms = currentStatus.enabled_platforms || ["pc", "android"];
   $("#platform-switch").hidden = platforms.length < 2;
   $("#android-server-field").hidden = managedAppium;
-  $("#android-server-url").required = !managedAppium;
+  $("#android-server-url").required = false;
   if (!platforms.includes("android") && currentPlatform !== "pc") setPlatform("pc", true);
   if (!platforms.includes("pc") && currentPlatform !== "android") setPlatform("android", true);
   if (currentStatus.running && currentStatus.task) {
@@ -197,11 +195,11 @@ function updateStatus(status) {
     starting: "内置 Appium 正在启动",
     ready: "内置 Appium 已就绪，无需配置环境",
     error: runtime.message || "内置 Appium 启动失败",
-    external: "安卓端不读取 PC Cookie",
+    external: "安卓端使用 ADB/Scrcpy，不读取 PC Cookie",
   };
   $("#android-runtime-status").textContent = runtimeMessages[runtime.state] || runtime.message || "正在读取服务状态";
   $("#android-prep-title").textContent = managedAppium ? "连接并准备手机" : "手动准备手机";
-  $("#android-appium-prep").textContent = managedAppium ? "连接手机并允许 USB 调试授权" : "启动 Appium 服务并连接设备";
+  $("#android-appium-prep").textContent = "连接手机并允许 USB 调试授权";
 
   const loggedIn = Boolean(currentStatus.logged_in);
   $("#login-title").textContent = loggedIn ? "本机登录态已保存" : "尚未检测到登录态";
@@ -420,6 +418,23 @@ function renderTiming(data) {
     ? "链路：详情页 → 票档页 → 确认页（2 跳；票档页是额外的页面跳转）"
     : "链路：详情页 → 确认页（1 跳，已跳过票档页）";
   container.append(chain);
+  const keyPath = data.key_path_ms;
+  if (keyPath && typeof keyPath === "object") {
+    const path = document.createElement("div");
+    path.className = "timing-chain";
+    const labels = [
+      ["release_to_buy_tap_ms", "放行→底栏"],
+      ["buy_tap_to_confirm_page_ms", "底栏→确认页"],
+      ["confirm_page_to_submit_tap_ms", "确认页→提交"],
+      ["submit_tap_to_result_ms", "提交→结果"],
+      ["release_to_submit_ms", "放行→提交"],
+    ];
+    const parts = labels
+      .filter(([key]) => Number.isFinite(Number(keyPath[key])))
+      .map(([key, label]) => `${label} ${Math.round(Number(keyPath[key]))}ms`);
+    path.textContent = parts.length ? `关键路径：${parts.join(" | ")}` : "";
+    if (path.textContent) container.append(path);
+  }
   const rows = document.createElement("div");
   rows.className = "timing-rows";
   const total = Math.max(Number(data.total_ms || 0), 1);

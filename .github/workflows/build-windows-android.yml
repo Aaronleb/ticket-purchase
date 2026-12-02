@@ -34,6 +34,7 @@ on:
       - "tools/damai_ocr"
       - "requirements.txt"
       - "requirements-build.txt"
+      - "tests/**"
   workflow_dispatch:
 
 permissions:
@@ -77,7 +78,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path build | Out-Null
           python -m unittest discover -s tests -v *>&1 | Tee-Object -FilePath build/unittest.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pytest tests/test_flip_watch.py -q --no-cov *>&1 | Tee-Object -FilePath build/pytest.log
+          python -m pytest -q --no-cov tests/test_flip_watch.py tests/test_run_fast.py tests/test_submit_journal.py tests/test_device_profile.py tests/test_timing_report.py tests/test_android_config.py tests/test_android_environment.py tests/test_scrcpy_stream.py *>&1 | Tee-Object -FilePath build/pytest.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build portable package
@@ -91,6 +92,30 @@ jobs:
         run: |
           pwsh -NoProfile -File packaging/verify_windows_package.ps1 -ZipPath dist/DamaiAndroid-windows-x64.zip *>&1 | Tee-Object -FilePath build/verify-run.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Publish unit test failure details
+        if: failure()
+        shell: pwsh
+        run: |
+          $lines = @()
+          foreach ($log in @("build/unittest.log", "build/pytest.log")) {
+            if (Test-Path -LiteralPath $log) {
+              $content = @(Get-Content -LiteralPath $log)
+              if ($content.Count -eq 0) { continue }
+              $fail = $content | Select-String -Pattern '^(FAIL|ERROR):' | Select-Object -First 1
+              $lines += "== $log =="
+              if ($fail) {
+                $start = [Math]::Max(0, $fail.LineNumber - 1)
+                $end = [Math]::Min($content.Count - 1, $start + 30)
+                $lines += $content[$start..$end]
+              }
+              $lines += ($content | Select-String -Pattern '^Ran |^FAILED ' | ForEach-Object { $_.Line })
+            }
+          }
+          if ($lines.Count -gt 0) {
+            $msg = ($lines -join " || ") -replace "%", "%25"
+            Write-Output "::error title=unit tests::$msg"
+          }
 
       - name: Upload failure logs
         if: failure()

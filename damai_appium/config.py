@@ -4,6 +4,9 @@ import json
 import os
 
 
+DEFAULT_BUTTON_TEXTS = ("立即购票", "立即购买")
+
+
 class Config:
     def __init__(
         self,
@@ -22,6 +25,8 @@ class Config:
         submit_point="",
         buy_point="",
         flip_template_dir="",
+        button_texts=None,
+        verify_confirm=False,
         dry_run=False,
         run_now=False,
     ):
@@ -45,10 +50,28 @@ class Config:
         self.submit_point = (submit_point or "").strip()
         self.buy_point = (buy_point or "").strip()
         self.flip_template_dir = (flip_template_dir or "").strip()
+        # 模板命中后还要 OCR 确认是这些文案；空列表表示关闭文字校验
+        self.button_texts = tuple(
+            text.strip()
+            for text in (button_texts if button_texts is not None else DEFAULT_BUTTON_TEXTS)
+            if isinstance(text, str) and text.strip()
+        )
+        # 极速模式是否在提交前 dump 确认页校验金额/人数；会增加 0.5~3 秒
+        self.verify_confirm = bool(verify_confirm)
 
     @staticmethod
     def load_config():
-        with open("config.jsonc", "r", encoding="utf-8") as config_file:
+        from pathlib import Path
+
+        config_path = Path("config.jsonc")
+        if not config_path.exists():
+            config_path = Path("config.example.jsonc")
+        if not config_path.exists():
+            raise FileNotFoundError(
+                "未找到 config.jsonc；请先从 config.example.jsonc 复制一份："
+                "cp damai_appium/config.example.jsonc damai_appium/config.jsonc"
+            )
+        with config_path.open("r", encoding="utf-8") as config_file:
             config = json.load(config_file)
         return Config(
             config["server_url"],
@@ -66,6 +89,8 @@ class Config:
             config.get("submit_point", ""),
             config.get("buy_point", ""),
             config.get("flip_template_dir", ""),
+            config.get("button_texts"),
+            config.get("verify_confirm", False),
             dry_run=(
                 os.environ.get("DAMAI_DRY_RUN") == "1"
                 or bool(config.get("dry_run"))

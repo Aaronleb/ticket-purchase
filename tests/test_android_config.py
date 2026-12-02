@@ -69,6 +69,33 @@ class AndroidConfigValidationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ConfigError, "ticket_count"):
                     validate_android_config(payload)
 
+    def test_button_texts_default_and_validation(self):
+        config = validate_android_config(valid_android_config())
+        self.assertEqual(config["button_texts"], ["立即购票", "立即购买"])
+        self.assertFalse(config["verify_confirm"])
+
+        payload = valid_android_config()
+        payload["button_texts"] = [" 立即购票 ", "立即购票", "立即预订"]
+        config = validate_android_config(payload)
+        self.assertEqual(config["button_texts"], ["立即购票", "立即预订"])
+
+        payload = valid_android_config()
+        payload["button_texts"] = []
+        self.assertEqual(validate_android_config(payload)["button_texts"], [])
+
+        for value in ("立即购票", [""], [None]):
+            with self.subTest(value=value):
+                payload = valid_android_config()
+                payload["button_texts"] = value
+                with self.assertRaisesRegex(ConfigError, "button_texts"):
+                    validate_android_config(payload)
+
+    def test_verify_confirm_must_be_boolean(self):
+        payload = valid_android_config()
+        payload["verify_confirm"] = "true"
+        with self.assertRaisesRegex(ConfigError, "verify_confirm"):
+            validate_android_config(payload)
+
     def test_requires_valid_sale_time(self):
         for value in ("", None, "not-a-time", 123):
             with self.subTest(value=value):
@@ -89,6 +116,17 @@ class AndroidConfigStoreTests(unittest.TestCase):
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    def test_save_preserves_advanced_fields_omitted_by_ui(self):
+        first = valid_android_config()
+        first.update({"button_texts": ["立即预订"], "verify_confirm": True})
+        self.store.save(first)
+
+        second = valid_android_config()
+        config = self.store.save(second)
+
+        self.assertEqual(config["button_texts"], ["立即预订"])
+        self.assertTrue(config["verify_confirm"])
 
     def test_save_and_load_round_trip(self):
         expected = self.store.save(valid_android_config())

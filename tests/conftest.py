@@ -22,6 +22,12 @@ def temp_dir() -> Generator[Path, None, None]:
         yield Path(temp_dir)
 
 
+@pytest.fixture(autouse=True)
+def isolate_submit_journal(tmp_path, monkeypatch):
+    """测试绝不写真实用户目录下的提交意图。"""
+    monkeypatch.setenv("DAMAI_STATE_DIR", str(tmp_path / "submit-state"))
+
+
 @pytest.fixture
 def mock_config() -> dict:
     """Provide a mock configuration for tests."""

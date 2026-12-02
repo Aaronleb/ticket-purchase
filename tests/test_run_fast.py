@@ -9,12 +9,21 @@ from unittest.mock import Mock
 import pytest
 
 from damai_appium.config import Config
-from damai_appium.damai_app_v2 import DamaiBot
+from damai_appium.damai_app_v2 import ConfirmationError, DamaiBot
+from damai_appium import submit_journal
 
 
 def make_bot(commit=True):
     bot = DamaiBot.__new__(DamaiBot)
     bot.config = SimpleNamespace(
+        device_name="test-device",
+        keyword="test-show",
+        city="",
+        date="",
+        price="480元",
+        users=["测试观演人"],
+        ticket_count=2,
+        sell_start_time="2026-12-02T20:00:00+08:00",
         confirm_point="950,2562",
         submit_point="941,2563",
         if_commit_order=commit,
@@ -22,17 +31,41 @@ def make_bot(commit=True):
     )
     bot._started_at = time.perf_counter()
     bot._submit_attempted = False
+    bot._state_dir = None
+    bot._submit_intent = None
     bot._buy_bar_point = Mock(return_value=(764, 2557))
     bot._tap_buy_bar_until_next_page = Mock(return_value="NcovSkuActivity")
     bot._wait_drawn = Mock()
     bot._mark = Mock()
     bot._adb_tap = Mock()
     bot._confirm_snapshot = Mock(return_value=None)
+    bot._confirm_button_still_visible = Mock(return_value=True)
+    bot._foreground_activity = Mock(return_value="cn.damai/.trade.order.DmOrderActivity")
+    bot._order_page_ready = Mock(return_value=True)
     return bot
 
 
 def tapped(bot):
     return [call.args for call in bot._adb_tap.call_args_list]
+
+
+def test_foreground_activity_tolerates_none_stdout():
+    """adb 输出意外为 None 时不能把 None 送进正则。"""
+    bot = DamaiBot.__new__(DamaiBot)
+    bot._adb = Mock(return_value=SimpleNamespace(stdout=None))
+
+    assert bot._foreground_activity() == ""
+
+
+def test_adb_size_tolerates_none_stdout():
+    bot = DamaiBot.__new__(DamaiBot)
+    bot._adb = Mock(return_value=SimpleNamespace(stdout=None))
+
+    assert bot._adb_size() == (1080, 2412)
+
+
+def test_extract_xml_tolerates_none_output():
+    assert DamaiBot._extract_xml(None) == ""
 
 
 def test_normal_path_clicks_confirm_and_submit_once():
@@ -88,12 +121,43 @@ def test_submit_is_clicked_once_even_when_order_page_stays():
     bot = make_bot()
     bot._wait_any_activity = Mock(return_value="DmOrderActivity")
     bot._wait_activity_gone = Mock(return_value=False)
+    bot._inspect_confirm_failure = Mock(return_value=None)
 
     bot._run_fast()
 
     assert tapped(bot) == [(950, 2562), (941, 2563)]
     assert bot._submit_attempted is True
     assert bot._submit_verified is False
+
+
+def test_submit_failure_saves_evidence_and_reports_dialog(tmp_path, monkeypatch, capsys):
+    """提交没生效时保存截图/控件树，并把浮层里的大麦提示翻译成原因。"""
+    xml = ET.fromstring(
+        """
+        <hierarchy>
+          <node text="请选择实名观演人" />
+          <node text="确定" />
+        </hierarchy>
+        """
+    )
+    monkeypatch.setattr(
+        "damai_appium.damai_app_v2._PROJECT_ROOT", tmp_path
+    )
+    bot = make_bot()
+    bot._wait_any_activity = Mock(return_value="DmOrderActivity")
+    bot._wait_activity_gone = Mock(return_value=False)
+    bot._ui_dump = Mock(return_value=xml)
+    bot._screenshot = Mock()
+
+    page = bot._inspect_confirm_failure()
+
+    assert page is None
+    bot._screenshot.assert_called_once()
+    assert bot._screenshot.call_args.args[0].endswith(".png")
+    assert list((tmp_path / ".runtime").glob("submit-fail-*.xml"))
+    out = capsys.readouterr().out
+    assert "请选择实名观演人" in out
+    assert "观演人" in out
 
 
 def test_submit_disabled_only_clicks_confirm():
@@ -238,7 +302,7 @@ def test_config_run_now_implies_dry_run():
 
 def test_prepare_buy_point_detects_presale_page():
     bot = DamaiBot.__new__(DamaiBot)
-    bot.config = SimpleNamespace(buy_point="", keyword="陆虎")
+    bot.config = SimpleNamespace(buy_point="", keyword="测试演出")
     bot._buy_point = None
     bot._presale_detected = False
     bot._adb_size = Mock(return_value=(1220, 2712))
@@ -248,7 +312,7 @@ def test_prepare_buy_point_detects_presale_page():
             """
             <hierarchy>
               <node resource-id="cn.damai:id/info_v2_title_tv1"
-                    text="北京·2026陆虎巡演" />
+                    text="北京·2026测试演出巡演" />
               <node resource-id="cn.damai:id/tour_city_name_state_desc"
                     text="预约" />
               <node resource-id="cn.damai:id/project_item_bottom_want_to_see_fl"
@@ -267,7 +331,7 @@ def test_prepare_buy_point_detects_presale_page():
 
 def test_prepare_buy_point_trusts_project_detail_activity_without_markers():
     bot = DamaiBot.__new__(DamaiBot)
-    bot.config = SimpleNamespace(buy_point="", keyword="陆虎")
+    bot.config = SimpleNamespace(buy_point="", keyword="测试演出")
     bot._buy_point = None
     bot._presale_detected = False
     bot._adb_size = Mock(return_value=(1220, 2712))
@@ -276,7 +340,7 @@ def test_prepare_buy_point_trusts_project_detail_activity_without_markers():
     )
     bot._ui_dump = Mock(
         return_value=ET.fromstring(
-            "<hierarchy><node text='陆虎'/></hierarchy>"
+            "<hierarchy><node text='测试演出'/></hierarchy>"
         )
     )
     bot._locate_buy_point_by_ocr = Mock(return_value=(765, 2556))
@@ -289,7 +353,7 @@ def test_prepare_buy_point_trusts_project_detail_activity_without_markers():
 
 def test_prepare_buy_point_uses_ocr_for_canvas_bottom_bar():
     bot = DamaiBot.__new__(DamaiBot)
-    bot.config = SimpleNamespace(buy_point="", keyword="陆虎")
+    bot.config = SimpleNamespace(buy_point="", keyword="测试演出")
     bot._buy_point = None
     bot._presale_detected = False
     bot._adb_size = Mock(return_value=(1220, 2712))
@@ -299,7 +363,7 @@ def test_prepare_buy_point_uses_ocr_for_canvas_bottom_bar():
             """
             <hierarchy>
               <node resource-id="cn.damai:id/info_v2_title_tv1"
-                    text="北京·2026陆虎巡演" />
+                    text="北京·2026测试演出巡演" />
               <node resource-id="cn.damai:id/project_item_bottom_want_to_see_fl"
                     text="想看" />
             </hierarchy>
@@ -317,6 +381,7 @@ def test_prepare_buy_point_uses_ocr_for_canvas_bottom_bar():
 def test_run_now_skips_sale_wait_and_runs_immediately():
     bot = DamaiBot.__new__(DamaiBot)
     bot.config = SimpleNamespace(
+        device_name="test-device",
         run_now=True,
         dry_run=True,
         fast_mode=True,
@@ -331,6 +396,7 @@ def test_run_now_skips_sale_wait_and_runs_immediately():
     )
     bot._prepare_buy_point = Mock()
     bot._start_activity_watch = Mock()
+    bot._check_device_profile = Mock()
     bot._align_clock_with_phone = Mock(
         side_effect=AssertionError("立即演练不应对时")
     )
@@ -589,3 +655,159 @@ def test_report_confirm_page_warns_on_amount_and_viewers(capsys):
     output = capsys.readouterr().out
     assert "不一致" in output
     assert "观演人 1" in output
+
+
+# ---------- 点击状态守卫 / 跨进程提交意图 ----------
+
+DETAIL = "cn.damai/.trade.newtradeorder.ui.projectdetail.ProjectDetailActivity"
+SKU = "cn.damai/.trade.newtradeorder.ui.projectdetail.sku.NcovSkuActivity"
+
+
+def test_buy_bar_retry_does_not_tap_after_page_changed():
+    """页面已翻到票档页但首轮感知丢失时，重试前必须停止点击。"""
+    bot = DamaiBot.__new__(DamaiBot)
+    bot._adb_tap = Mock()
+    bot._mark = Mock()
+    bot._wait_started = Mock(return_value="")
+    bot._foreground_activity = Mock(side_effect=[DETAIL, SKU])
+
+    assert bot._tap_buy_bar_until_next_page((765, 2556)) == "NcovSkuActivity"
+    assert bot._adb_tap.call_count == 1
+
+
+def test_buy_bar_retry_stops_on_unknown_page():
+    bot = DamaiBot.__new__(DamaiBot)
+    bot._adb_tap = Mock()
+    bot._mark = Mock()
+    bot._wait_started = Mock(return_value="")
+    bot._foreground_activity = Mock(side_effect=[DETAIL, "com.damai/.HomeActivity"])
+
+    with pytest.raises(TimeoutError):
+        bot._tap_buy_bar_until_next_page((765, 2556))
+    assert bot._adb_tap.call_count == 1
+
+
+def test_confirm_retry_is_skipped_when_button_not_visible(tmp_path):
+    """确认页与「确定」坐标几乎重合，状态不确定时绝不再点一次。"""
+    bot = make_bot()
+    bot._state_dir = tmp_path
+    bot._confirm_button_still_visible = Mock(return_value=False)
+    bot._wait_any_activity = Mock(side_effect=["", ""])
+    bot._foreground_activity = Mock(return_value=SKU)
+
+    with pytest.raises(RuntimeError):
+        bot._run_fast()
+
+    assert tapped(bot) == [(950, 2562)]
+
+
+def test_active_intent_blocks_second_submit(tmp_path):
+    bot = make_bot()
+    bot._state_dir = tmp_path
+    first = submit_journal.begin_submit("test-device", {}, tmp_path)
+    bot._wait_any_activity = Mock(return_value="DmOrderActivity")
+
+    assert bot._run_fast() is False
+    assert (941, 2563) not in tapped(bot)
+    assert submit_journal.load_active_intent("test-device", tmp_path)["intent_id"] == first["intent_id"]
+
+
+def test_order_page_changed_blocks_submit(tmp_path):
+    bot = make_bot()
+    bot._state_dir = tmp_path
+    bot._wait_any_activity = Mock(return_value="DmOrderActivity")
+    bot._order_page_ready = Mock(return_value=False)
+
+    assert bot._run_fast() is False
+    assert (941, 2563) not in tapped(bot)
+    assert submit_journal.load_active_intent("test-device", tmp_path) is None
+
+
+def test_verify_confirm_rejects_wrong_amount(tmp_path):
+    bot = make_bot()
+    bot.config.verify_confirm = True
+    bot._confirm_snapshot = Mock(return_value={"amount": 900, "selected": 2})
+
+    with pytest.raises(ConfirmationError):
+        bot._verify_fast_confirmation()
+
+
+def test_verify_confirm_rejects_viewer_mismatch():
+    bot = make_bot()
+    bot.config.verify_confirm = True
+    bot._confirm_snapshot = Mock(return_value={"amount": 960, "selected": 1})
+
+    with pytest.raises(ConfirmationError):
+        bot._verify_fast_confirmation()
+
+
+def test_verify_confirm_accepts_correct_page():
+    bot = make_bot()
+    bot.config.verify_confirm = True
+    bot._confirm_snapshot = Mock(return_value={"amount": 960, "selected": 2})
+
+    bot._verify_fast_confirmation()
+
+
+def test_verify_confirm_failure_blocks_submit(tmp_path):
+    bot = make_bot()
+    bot.config.verify_confirm = True
+    bot._wait_any_activity = Mock(return_value="DmOrderActivity")
+    bot._confirm_snapshot = Mock(return_value={"amount": 900, "selected": 2})
+
+    with pytest.raises(ConfirmationError):
+        bot._run_fast()
+
+    assert tapped(bot) == [(950, 2562)]
+
+
+def test_submit_records_intent_before_click(tmp_path):
+    bot = make_bot()
+    bot._state_dir = tmp_path
+    bot._wait_any_activity = Mock(return_value="DmOrderActivity")
+    bot._wait_activity_gone = Mock(return_value=True)
+
+    assert bot._run_fast() is True
+
+    active = submit_journal.load_active_intent("test-device", tmp_path)
+    assert active is not None
+    assert active["attempts"] == 1
+    assert active["submit_attempted_at"]
+    assert tapped(bot)[-1] == (941, 2563)
+
+
+def test_timing_summary_reports_key_path(capsys):
+    bot = DamaiBot.__new__(DamaiBot)
+    bot._timings = [
+        ("点击底栏完成", 0.050),
+        ("票档页可点", 0.350),
+        ("点击确定", 0.450),
+        ("确认页可点", 1.200),
+        ("点击立即提交", 1.550),
+        ("提交结果", 1.750),
+    ]
+    bot._started_at = 0.0
+    bot._flow = "fast"
+    bot._submit_attempted = True
+    bot._submit_verified = True
+    bot._submit_intent = None
+    bot._device_profile = None
+    bot.config = SimpleNamespace(dry_run=False, run_now=False)
+
+    bot._print_timing_summary()
+
+    lines = capsys.readouterr().out.splitlines()
+    payload = json.loads(
+        next(line for line in lines if line.startswith("[TIMING] "))[
+            len("[TIMING] ") :
+        ]
+    )
+    key_path = payload["key_path_ms"]
+    assert key_path["release_to_buy_tap_ms"] == 50
+    assert key_path["buy_tap_to_confirm_page_ms"] == 1150
+    assert key_path["confirm_page_to_submit_tap_ms"] == 350
+    assert key_path["submit_tap_to_result_ms"] == 200
+    assert key_path["release_to_submit_ms"] == 1550
+    assert payload["total_ms"] == 1750
+    assert payload["over_budget"] == []
+    assert any(line.startswith("[关键路径] ") for line in lines)

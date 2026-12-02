@@ -38,6 +38,24 @@ class ProcessManagerTests(unittest.TestCase):
         self.assertFalse(status["running"])
         self.assertIn("hello from child", [entry["text"] for entry in self.manager.logs()])
 
+    def test_chinese_log_is_not_garbled(self):
+        self.start_script("print('中文日志：等待开售', flush=True)")
+        self.wait_for_phase("idle")
+        self.assertIn("中文日志：等待开售", [entry["text"] for entry in self.manager.logs()])
+
+    def test_gbk_output_falls_back_to_system_encoding(self):
+        # 第三方程序在中文 Windows 上常按 GBK 写管道，父进程不能只按 UTF-8 解码
+        # 固定系统编码为无法解码 GBK 的 ascii，避免 en-US Windows 用 cp1252
+        # “成功”解出乱码，导致测试结果依赖机器语言。
+        with patch.object(
+            process_manager.locale, "getpreferredencoding", return_value="ascii"
+        ):
+            self.start_script(
+                "import os; os.write(1, '未找到可购买按钮模板'.encode('gbk'))"
+            )
+            self.wait_for_phase("idle")
+        self.assertIn("未找到可购买按钮模板", [entry["text"] for entry in self.manager.logs()])
+
     def test_nonzero_exit_is_error(self):
         self.start_script("raise SystemExit(3)")
         status = self.wait_for_phase("error")

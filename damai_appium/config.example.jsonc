@@ -1,0 +1,22 @@
+{
+  "server_url": "http://127.0.0.1:4723",
+  "device_name": "",
+  "platform_version": "16",
+  "keyword": "",
+  "users": [],
+  "city": "",
+  "date": "",
+  "price": "",
+  "price_index": 0,
+  "ticket_count": 1,
+  "sell_start_time": "",
+  "if_commit_order": false,
+  "fast_mode": true,
+  "confirm_point": "",
+  "submit_point": "",
+  "buy_point": "",
+  "flip_template_dir": "",
+  "button_texts": ["立即购票", "立即购买"],
+  "verify_confirm": false,
+  "auto_select": true
+}

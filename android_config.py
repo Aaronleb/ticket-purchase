@@ -32,6 +32,10 @@ DEFAULT_ANDROID_CONFIG = {
     "buy_point": "",
     # 校准可购买详情页后保存正面模板目录，由应用内部维护
     "flip_template_dir": "",
+    # 模板命中后必须 OCR 确认的按钮文案；空列表表示关闭文字校验
+    "button_texts": ["立即购票", "立即购买"],
+    # 极速模式提交前是否 dump 确认页校验金额/人数（会增加耗时）
+    "verify_confirm": False,
 }
 
 
@@ -69,6 +73,20 @@ def validate_android_config(payload) -> dict:
     config["platform_version"] = _required_string(config["platform_version"], "Android 版本")
     for field in ("keyword", "city", "date", "price", "flip_template_dir"):
         config[field] = _optional_string(config[field], field)
+
+    button_texts = config.get("button_texts")
+    if not isinstance(button_texts, list):
+        raise ConfigError("button_texts 必须是字符串列表")
+    normalized_texts = []
+    for text in button_texts:
+        if not isinstance(text, str) or not text.strip():
+            raise ConfigError("button_texts 不能包含空白项")
+        value = text.strip()
+        if value not in normalized_texts:
+            normalized_texts.append(value)
+    config["button_texts"] = normalized_texts
+    if not isinstance(config.get("verify_confirm"), bool):
+        raise ConfigError("verify_confirm 必须是布尔值")
 
     users = config["users"]
     if not isinstance(users, list):
@@ -154,6 +172,10 @@ class AndroidConfigStore:
                     "submit_point",
                 ):
                     if not str(payload.get(field) or "").strip() and existing.get(field):
+                        payload[field] = existing[field]
+                # 控制台表单没有这两个高级字段；保存时不要用默认值覆盖手写配置
+                for field in ("button_texts", "verify_confirm"):
+                    if field not in payload and field in existing:
                         payload[field] = existing[field]
         config = validate_android_config(payload)
         self.config_path.parent.mkdir(parents=True, exist_ok=True)

@@ -4,18 +4,13 @@
 
 echo "🎫 启动大麦抢票脚本..."
 
-# 设置Android环境变量
-export ANDROID_HOME=/Users/shengwang/Library/Android/sdk
-export ANDROID_SDK_ROOT=/Users/shengwang/Library/Android/sdk
-
-# 检查Appium服务器是否运行
-if ! curl -s http://127.0.0.1:4723/status > /dev/null; then
-    echo "❌ Appium服务器未运行"
-    echo "   请先运行: ./start_appium.sh"
+# 主链路只用 ADB + Scrcpy，不再依赖 Appium 服务
+if ! command -v adb >/dev/null 2>&1; then
+    echo "❌ 未找到 adb，请安装 Android SDK Platform-Tools 并加入 PATH"
     exit 1
 fi
 
-echo "✅ Appium服务器运行正常"
+echo "✅ ADB 可用"
 
 # 检查配置文件
 if [ ! -f "damai_appium/config.jsonc" ]; then
@@ -48,4 +43,8 @@ echo "   3. 已进入演出详情页面"
 echo ""
 
 # 运行抢票脚本
-/Users/shengwang/Library/Caches/pypoetry/virtualenvs/damai-ticket-automation-L9sk-bCq-py3.12/bin/python damai_app_v2.py
+PYTHON="${PYTHON:-../.venv/bin/python}"
+if [ ! -x "$PYTHON" ]; then
+    PYTHON="python3"
+fi
+exec "$PYTHON" damai_app_v2.py

@@ -1,9 +1,10 @@
 # -*- coding: UTF-8 -*-
 """大麦 App 原生预约快路。
 
-整条链路不创建 WebDriver 会话：开售瞬间用 adb 点击，票档用本地 OCR 定位，
-确认页用 `uiautomator dump` 读取。实测建一次 Appium 会话要 7~9 秒，而建会话
-本身与抢票无关，所以这里把它彻底移出关键路径。
+整条链路不创建 WebDriver 会话：开售瞬间用 adb 点击，标准模式的票档用本地
+OCR 定位，极速模式依赖大麦原生预约预选票档；确认页用 `uiautomator dump` 读取。
+实测建一次 Appium 会话要 7~9 秒，而建会话本身与抢票无关，所以这里把它彻底
+移出关键路径。
 
 极速模式的页面首帧不再用 20~30ms 一次的 `dumpsys` 轮询，而是常驻
 `adb logcat` 解析 `START`/`Displayed` 事件；点击类 adb 命令超时不重放，
@@ -12,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -31,6 +33,8 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 try:
     from .config import Config
+    from .device_profile import detect as detect_device
+    from .device_profile import validate_points
     from .sale_clock import (
         SHANGHAI,
         SaleRelease,
@@ -38,14 +42,32 @@ try:
         parse_sale_time,
         wait_for_sale_time,
     )
+    from .submit_journal import (
+        SubmitIntentActive,
+        SubmitJournalError,
+        begin_submit,
+        describe as describe_intent,
+        load_active_intent,
+        mark_submit_attempted,
+    )
 except ImportError:
     from config import Config
+    from device_profile import detect as detect_device
+    from device_profile import validate_points
     from sale_clock import (
         SHANGHAI,
         SaleRelease,
         SaleTimeError,
         parse_sale_time,
         wait_for_sale_time,
+    )
+    from submit_journal import (
+        SubmitIntentActive,
+        SubmitJournalError,
+        begin_submit,
+        describe as describe_intent,
+        load_active_intent,
+        mark_submit_attempted,
     )
 
 
@@ -114,6 +136,13 @@ def parse_bounds(text):
     return tuple(int(value) for value in match.groups())
 
 
+def _coerce_stdout(result):
+    """兜底 None 输出：正则和字符串切分只接受 str。"""
+    if getattr(result, "stdout", None) is None:
+        result.stdout = ""
+    return result
+
+
 class DamaiBot:
     def __init__(self):
         self.config = Config.load_config()
@@ -124,7 +153,8 @@ class DamaiBot:
         # 开售前 dump 一次底栏位置并缓存，放行瞬间只剩 1 次 adb tap
         self._buy_point = None
         # 常驻 adb shell 会话：None=未尝试，False=不可用，对象=可用
-        self._adb_session = None
+        # Windows 没有 pty/termios，直接标记不可用，避免每次启动都报错再退回
+        self._adb_session = False if os.name == "nt" else None
         # 屏幕尺寸只读一次，关键路径不再为“确定/提交”坐标跑 wm size
         self._screen_size = None
         # logcat 事件感知：None=未启动，False=不可用，对象=可用
@@ -138,6 +168,12 @@ class DamaiBot:
         self._flip_stream = None
         # 放行使用的时钟基准（手机 / 服务器），用于日志和耗时口径
         self._clock_source = ""
+        # 本设备已写入的提交意图；用于日志和运行摘要
+        self._submit_intent = None
+        # 提交意图状态目录；None 表示使用用户数据目录（测试会注入临时目录）
+        self._state_dir = None
+        # 开售前采集的设备画像（型号/分辨率/Android/大麦版本）
+        self._device_profile = None
 
     # ---------- 底层：adb ----------
     def _adb(self, *args, timeout=10):
@@ -158,7 +194,7 @@ class DamaiBot:
                 stdout = self._adb_session.run(
                     args, timeout=timeout, replay=replay
                 )
-                return SimpleNamespace(stdout=stdout, returncode=0)
+                return SimpleNamespace(stdout=stdout or "", returncode=0)
             except Exception as exc:
                 try:
                     self._adb_session.close()
@@ -178,14 +214,14 @@ class DamaiBot:
                     stdout = self._adb_session.run(
                         args, timeout=timeout, replay=replay
                     )
-                    return SimpleNamespace(stdout=stdout, returncode=0)
+                    return SimpleNamespace(stdout=stdout or "", returncode=0)
                 except Exception as retry_exc:
                     print(f"常驻 adb 会话重建失败（{retry_exc}），退回单次调用")
                     self._adb_session = False
-        return subprocess.run(
+        return _coerce_stdout(subprocess.run(
             ["adb", "-s", self.config.device_name, *args],
             capture_output=True, text=True, timeout=timeout,
-        )
+        ))
 
     def _adb_direct(self, *args, timeout=30):
         """独立 adb 进程，不碰常驻会话；给后台线程读确认页用。
@@ -193,17 +229,17 @@ class DamaiBot:
         后台读页面可能超过预算，主线程随后要点击。若共用常驻 shell，
         两个线程会交叉读写同一条 PTY；这里用独立进程彻底隔离。
         """
-        return subprocess.run(
+        return _coerce_stdout(subprocess.run(
             ["adb", "-s", self.config.device_name, *args],
             capture_output=True, text=True, timeout=timeout,
-        )
+        ))
 
     def _adb_size(self, refresh=False):
         """屏幕尺寸只读一次；关键路径上的坐标换算不再走 adb。"""
         cached = getattr(self, "_screen_size", None)
         if cached and not refresh:
             return cached
-        match = re.search(r"(\d+)x(\d+)", self._adb("shell", "wm", "size").stdout)
+        match = re.search(r"(\d+)x(\d+)", self._adb("shell", "wm", "size").stdout or "")
         if not match:
             # 读取失败不要缓存默认值，否则后面的坐标会全部按错误分辨率换算
             return (1080, 2412)
@@ -214,9 +250,178 @@ class DamaiBot:
         self._adb("shell", "input", "tap", str(int(x)), str(int(y)))
 
     def _foreground_activity(self):
-        output = self._adb("shell", "dumpsys", "activity", "activities").stdout
+        output = self._adb("shell", "dumpsys", "activity", "activities").stdout or ""
         match = re.search(r"topResumedActivity=.*?/([\w.$]+)", output)
         return match.group(1) if match else ""
+
+    # ---------- 页面状态与点击守卫 ----------
+    @staticmethod
+    def _match_activity(activity, markers):
+        for marker in markers:
+            if marker in (activity or ""):
+                return marker
+        return ""
+
+    @staticmethod
+    def _is_detail_activity(activity):
+        """详情页可能是 ProjectDetailActivity，也可能是 MainActivity+Fragment。"""
+        return "ProjectDetailActivity" in (activity or "") or "MainActivity" in (
+            activity or ""
+        )
+
+    def _detail_page_confirmed(self):
+        """重试点击前再确认一次：当前确实是带购买底栏的详情页。
+
+        只在重试分支调用，允许一次 dump 的开销；正常首点不为它增加延迟。
+        """
+        activity = self._foreground_activity()
+        if "ProjectDetailActivity" in activity:
+            return True
+        if "MainActivity" not in activity:
+            return False
+        root = self._ui_dump()
+        if root is None:
+            return False
+        return any(
+            node.get("resource-id") == BUY_BAR_CONTAINER_ID for node in root.iter()
+        )
+
+    def _check_device_profile(self):
+        """开售前读取设备画像，并拒绝明显越界的坐标。"""
+        profile = detect_device(str(getattr(self.config, "device_name", "") or ""))
+        self._device_profile = profile
+        print(f"设备画像：{profile.summary()}")
+        for message in profile.errors:
+            print(f"设备信息提示：{message}")
+        errors = validate_points(
+            profile,
+            {
+                "buy_point": getattr(self.config, "buy_point", ""),
+                "confirm_point": getattr(self.config, "confirm_point", ""),
+                "submit_point": getattr(self.config, "submit_point", ""),
+            },
+        )
+        if errors:
+            raise RuntimeError("设备坐标校验失败：" + "；".join(errors))
+
+    def _active_submit_intent(self):
+        """本设备已有未归档提交意图时打印恢复步骤，并返回它。"""
+        active = load_active_intent(self.config.device_name, self._state_dir)
+        if not active:
+            return None
+        print("检测到未归档的提交意图：本设备可能已经提交过订单。")
+        print("  " + describe_intent(active))
+        print("为避免重复提交，本次不会自动下单。")
+        print(
+            "请先在大麦 App「订单」确认：已支付 / 已取消 / 确无订单，然后执行："
+        )
+        print(
+            "  python -m damai_appium.submit_journal acknowledge "
+            f"--device {self.config.device_name} "
+            f"--intent-id {active.get('intent_id')} "
+            "--resolution <paid|cancelled|confirmed-no-order>"
+        )
+        return active
+
+    def _begin_submit_intent(self):
+        """点击提交前落盘；已有 active intent 时返回 None，调用方必须停止。"""
+        target = {
+            "device_name": getattr(self.config, "device_name", ""),
+            "keyword": getattr(self.config, "keyword", ""),
+            "city": getattr(self.config, "city", ""),
+            "date": getattr(self.config, "date", ""),
+            "price": getattr(self.config, "price", ""),
+            "ticket_count": getattr(self.config, "ticket_count", 0),
+            "users": getattr(self.config, "users", []),
+            "sell_start_time": getattr(self.config, "sell_start_time", ""),
+        }
+        try:
+            intent = begin_submit(self.config.device_name, target, self._state_dir)
+        except SubmitIntentActive as exc:
+            print(f"提交被拦截：{exc}")
+            print("请先按上面的 status/acknowledge 流程核实订单后再重试。")
+            return None
+        except (SubmitJournalError, OSError) as exc:
+            print(f"提交被拦截：写入提交意图失败：{exc}")
+            return None
+        self._submit_intent = intent
+        print(f"提交意图已落盘：{intent['intent_id']}")
+        return intent
+
+    def _mark_submit_attempted(self, intent):
+        try:
+            self._submit_intent = mark_submit_attempted(intent, self._state_dir)
+        except (SubmitJournalError, OSError) as exc:
+            # 点击已经发出，日志失败只能告警；active 文件通常仍在，下一次仍会拦住
+            print(f"警告：提交动作未能写入日志：{exc}")
+
+    def _verify_fast_confirmation(self):
+        """可选的极速模式提交前校验：金额必须等于单价×数量，观演人数必须一致。
+
+        这次 dump 会增加 0.5~3 秒，默认关闭；高客单价/多张票建议在配置里打开
+        ``verify_confirm``，用成功速度换一次资金安全确认。
+        """
+        page = self._confirm_snapshot()
+        if page is None:
+            raise ConfirmationError(
+                "确认页快速校验失败：无法读取金额/观演人，禁止提交"
+            )
+        amount = page["amount"]
+        selected = page["selected"]
+        count = int(getattr(self.config, "ticket_count", 0) or 0)
+        unit = parse_amount(str(getattr(self.config, "price", "") or ""))
+        if unit is not None and count > 0:
+            expected = unit * count
+            if abs(amount - expected) > 0.01:
+                raise ConfirmationError(
+                    f"确认页金额 {amount:g} 元与预计 {expected:g} 元不一致，禁止提交"
+                )
+        if count > 0 and selected != count:
+            raise ConfirmationError(
+                f"确认页观演人 {selected} 位与购票数量 {count} 不一致，禁止提交"
+            )
+        print(
+            f"确认页校验通过：金额 {amount:g} 元，观演人 {selected} 位"
+        )
+
+    def _order_page_ready(self):
+        """提交前确认仍在确认页，避免页面被浮层/返回顶掉后误点。"""
+        watcher = getattr(self, "_activity_watch", None)
+        if watcher and getattr(watcher, "running", True):
+            if watcher.seen_displayed("DmOrderActivity"):
+                return True
+        activity = self._foreground_activity()
+        if "DmOrderActivity" in activity:
+            return True
+        print(
+            f"提交前页面已变为 {activity or '未知'}，"
+            "无法确认仍在订单确认页，为避免误提交已停止"
+        )
+        return False
+
+    def _confirm_button_still_visible(self, point):
+        """票档页补点前确认「确定」仍然可见；没有 Scrcpy/模板时拒绝补点。"""
+        stream = getattr(self, "_flip_stream", None)
+        if stream is None:
+            print("票档页补点检查：Scrcpy 流不可用，拒绝补点")
+            return False
+        try:
+            from flip_watch import watch_sku_confirm
+
+            visible = watch_sku_confirm(
+                stream,
+                point,
+                self._adb_size(),
+                0.2,
+                template_dir=getattr(self.config, "flip_template_dir", "") or None,
+            )
+        except Exception as exc:  # noqa: BLE001 - 检查失败只拒绝补点
+            print(f"票档页补点检查失败（{exc}），拒绝补点")
+            return False
+        if not visible:
+            print("票档页补点检查：未确认「确定」仍在画面上，拒绝补点")
+        return visible
+
 
     # ---------- logcat 事件感知 ----------
     def _start_activity_watch(self):
@@ -480,7 +685,7 @@ class DamaiBot:
         print(f"[耗时] {label}：{elapsed:.2f} 秒")
 
     def _print_timing_summary(self):
-        """输出分段耗时表和 [TIMING] JSON，供控制台渲染耗时评估。"""
+        """输出分段耗时表和 [TIMING] JSON，供控制台/分析工具定位瓶颈。"""
         timings = getattr(self, "_timings", [])
         if not timings:
             return
@@ -492,24 +697,81 @@ class DamaiBot:
             )
             previous = max(previous, elapsed)
         total_ms = max(0, round(timings[-1][1] * 1000))
+        # 同名阶段只取第一次（例如“点击确定”和“补点确定”是两件事）
+        marks = {}
+        for label, elapsed in timings:
+            marks.setdefault(label, max(0, round(elapsed * 1000)))
+
+        def between(start, end):
+            if start in marks and end in marks:
+                return max(0, marks[end] - marks[start])
+            return None
+
+        buy_tap = marks.get("点击底栏完成")
+        confirm_page = marks.get("确认页可点")
+        submit_tap = marks.get("点击立即提交")
+        submit_result = marks.get("提交结果")
+        key_path = {
+            "release_to_buy_tap_ms": buy_tap,
+            "buy_tap_to_confirm_page_ms": between("点击底栏完成", "确认页可点"),
+            "confirm_page_to_submit_tap_ms": between("确认页可点", "点击立即提交"),
+            "submit_tap_to_result_ms": between("点击立即提交", "提交结果"),
+            "release_to_submit_ms": submit_tap,
+            "release_to_result_ms": submit_result,
+        }
+        budgets = {
+            "release_to_buy_tap_ms": 200,
+            "buy_tap_to_confirm_page_ms": 1500,
+            "confirm_page_to_submit_tap_ms": 800,
+        }
+        over_budget = [
+            name
+            for name, budget in budgets.items()
+            if key_path.get(name) is not None and key_path[name] > budget
+        ]
         flow = getattr(self, "_flow", "normal")
         flow_label = "极速模式" if flow == "fast" else "普通模式"
         print(f"── 耗时评估（{flow_label}）──")
         for stage in stages:
             print(f"  {stage['label']}：{stage['ms'] / 1000:.3f} 秒")
         print(f"  合计：{total_ms / 1000:.3f} 秒")
+        pieces = []
+        for name, label in (
+            ("release_to_buy_tap_ms", "放行→底栏"),
+            ("buy_tap_to_confirm_page_ms", "底栏→确认页"),
+            ("confirm_page_to_submit_tap_ms", "确认页→提交"),
+            ("submit_tap_to_result_ms", "提交→结果"),
+            ("release_to_submit_ms", "放行→提交"),
+        ):
+            value = key_path.get(name)
+            if value is not None:
+                pieces.append(f"{label} {value}ms")
+        if pieces:
+            print("[关键路径] " + " | ".join(pieces))
+        if over_budget:
+            print("[超预算] " + "、".join(over_budget))
         config = getattr(self, "config", None)
         payload = {
             "flow": flow,
             "flow_label": flow_label,
             "total_ms": total_ms,
             "stages": stages,
+            "marks_ms": marks,
+            "key_path_ms": key_path,
+            "budget_ms": budgets,
+            "over_budget": over_budget,
             "submitted": bool(getattr(self, "_submit_attempted", False)),
             "submit_verified": getattr(self, "_submit_verified", None),
             "dry_run": bool(getattr(config, "dry_run", False)),
             "run_now": bool(getattr(config, "run_now", False)),
             "at": datetime.now(SHANGHAI).isoformat(timespec="seconds"),
         }
+        profile = getattr(self, "_device_profile", None)
+        if profile is not None:
+            payload["device"] = profile.to_dict()
+        intent = getattr(self, "_submit_intent", None)
+        if intent:
+            payload["submit_intent"] = intent.get("intent_id")
         print("[TIMING] " + json.dumps(payload, ensure_ascii=False))
 
     # ---------- 屏幕识别：截图 + OCR ----------
@@ -557,6 +819,7 @@ class DamaiBot:
     @staticmethod
     def _extract_xml(output):
         """从 uiautomator 输出里截出完整 XML（/dev/tty 前后会有提示行）。"""
+        output = output or ""
         start = output.find("<?xml")
         end = output.find("</hierarchy>")
         if start < 0:
@@ -605,7 +868,11 @@ class DamaiBot:
 
     def _confirm_snapshot(self, direct=False):
         """确认页快照：金额、已选观演人数、提交按钮坐标；缺一项就返回 None。"""
-        root = self._ui_dump(direct=direct)
+        return self._snapshot_from_root(self._ui_dump(direct=direct))
+
+    @staticmethod
+    def _snapshot_from_root(root):
+        """把无障碍树解析成确认页快照；不是完整的确认页时返回 None。"""
         if root is None:
             return None
         amount = None
@@ -649,6 +916,85 @@ class DamaiBot:
             "submit": submit,
             "viewers": viewers,
         }
+
+    # ---------- 提交失败现场 ----------
+    # 提交没生效时，大麦通常停在确认页并弹提示（如“请选择观演人”）。日志里只有
+    # “无法读取确认页”无法定位原因，所以失败后落一张截图 + 控件树到 .runtime/。
+    FAIL_DIALOG_HINTS = (
+        ("观演人", "观演人未勾选或数量不足：大麦会拦住提交，请先确认预约带出了足够观演人"),
+        ("选择观演人", "弹出了观演人选择浮层：确认页已被浮层覆盖，需要先勾选观演人"),
+        ("确认提交", "大麦弹出了二次确认框：需要再点一次确认，当前流程未处理"),
+        ("确认购买", "大麦弹出了二次确认框：需要再点一次确认，当前流程未处理"),
+        ("排队", "进入排队/限流：提交已发出，但页面不会立刻跳转"),
+        ("人数过多", "被限流（当前人数过多）：提交已发出，稍后到订单记录确认"),
+        ("系统繁忙", "服务端繁忙：提交已发出，稍后到订单记录确认"),
+        ("网络", "网络异常：提交是否成功不确定，先检查手机网络"),
+        ("售罄", "库存不足/已售罄：这次没有抢到"),
+        ("限购", "触发限购规则：同一观演人/账号不能重复购买"),
+    )
+
+    @staticmethod
+    def _visible_texts(root):
+        """收集无障碍树里的可见文本（text + content-desc），用于还原失败现场。"""
+        if root is None:
+            return []
+        texts = []
+        for node in root.iter():
+            text = (node.get("text") or "").strip()
+            if text:
+                texts.append(text)
+            desc = (node.get("content-desc") or "").strip()
+            if desc and desc != text:
+                texts.append(desc)
+        return texts
+
+    def _save_failure_evidence(self, root):
+        """保存提交失败现场：截图 + 控件树，并打印能直接看懂的原因。"""
+        stamp = datetime.now(SHANGHAI).strftime("%Y%m%d-%H%M%S")
+        directory = _PROJECT_ROOT / ".runtime"
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            # 打包后应用目录可能只读，退到临时目录也要留下现场
+            directory = Path(tempfile.gettempdir()) / "damai-runtime"
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+        shot = directory / f"submit-fail-{stamp}.png"
+        try:
+            self._screenshot(str(shot))
+            print(f"失败现场截图：{shot}")
+        except Exception as exc:  # noqa: BLE001 - 取证失败不能影响退出
+            print(f"失败现场截图保存失败：{exc}")
+        if root is None:
+            return shot
+        dump_path = directory / f"submit-fail-{stamp}.xml"
+        try:
+            dump_path.write_text(
+                ET.tostring(root, encoding="unicode"), encoding="utf-8"
+            )
+        except OSError:
+            pass
+        texts = self._visible_texts(root)
+        if texts:
+            print("失败现场控件文本：" + " | ".join(texts[:60]))
+        joined = " ".join(texts)
+        for keyword, hint in self.FAIL_DIALOG_HINTS:
+            if keyword in joined:
+                print(f"诊断提示：{hint}")
+        return shot
+
+    def _inspect_confirm_failure(self):
+        """提交未离开确认页：单次 dump 同时做结构化诊断与取证。"""
+        root = None
+        try:
+            root = self._ui_dump()
+        except Exception as exc:  # noqa: BLE001 - dump 失败只降级
+            print(f"失败现场 dump 失败：{exc}")
+        page = self._snapshot_from_root(root)
+        self._save_failure_evidence(root)
+        return page
 
     def _wait_confirm_ready(self, budget):
         """诊断用：后台读确认页，返回 (page, 等待秒数, 模式)。
@@ -1017,13 +1363,37 @@ class DamaiBot:
                 return
             time.sleep(remaining)
 
+    def _require_flip_templates(self):
+        """极速定时抢票前先确认模板存在，别等到开售前 30 秒才失败。"""
+        from flip_watch import buy_template_dir, has_buy_templates
+
+        template_dir = getattr(self.config, "flip_template_dir", "") or None
+        if has_buy_templates(template_dir):
+            return
+        directory = buy_template_dir(template_dir)
+        raise SaleTimeError(
+            f"极速模式缺少底栏模板（{directory}）。"
+            "请先在大麦正在售票的演出详情页点一次「采集当前页按钮坐标」完成校准，"
+            "或关闭极速模式后重试"
+        )
+
     def _wait_for_sale_with_flip_watch(self):
         """只在 Scrcpy 画面确认底栏翻转后放行：模板命中，或开售后稳定翻转时补采。"""
         target = parse_sale_time(self.config.sell_start_time)
         remaining = (target - datetime.now(SHANGHAI)).total_seconds()
+        if remaining <= -self.FLIP_POST_SALE_TIMEOUT:
+            raise SaleTimeError(
+                f"抢购时间已过 {-remaining:.1f} 秒，未执行购买；"
+                "请更新开售时间后重试"
+            )
         if remaining <= 0:
-            raise SaleTimeError("抢购时间已过，未执行购买")
-        if remaining > self.FLIP_WATCH_FROM:
+            # 对时后目标可能比本机早几百毫秒；仍在开售后宽限内，直接感知翻转，
+            # 不要因为“已经过点”就整单放弃。
+            print(
+                f"放行时刻已过 {-remaining:.3f} 秒，"
+                f"在 {self.FLIP_POST_SALE_TIMEOUT:g} 秒宽限内继续感知底栏翻转"
+            )
+        elif remaining > self.FLIP_WATCH_FROM:
             time.sleep(remaining - self.FLIP_WATCH_FROM)
 
         width, height = self._adb_size()
@@ -1036,6 +1406,7 @@ class DamaiBot:
                 screen_size=(width, height),
                 template_dir=getattr(self.config, "flip_template_dir", "") or None,
                 keep_alive=True,
+                expected_texts=tuple(getattr(self.config, "button_texts", ()) or ()),
             )
         except Exception as exc:
             raise SaleTimeError(f"Scrcpy 模板感知不可用：{exc}；未点击") from exc
@@ -1235,6 +1606,29 @@ class DamaiBot:
         attempts = 0
         targets = ("NcovSkuActivity", "DmOrderActivity")
         while time.perf_counter() < deadline:
+            # 首次点击依赖开售前的详情页校验和刚命中的底栏模板，不额外读页面；
+            # 重试才做严格守卫：页面已经翻走时绝不能再点，否则底栏坐标可能
+            # 正好落在票档页「确定」或确认页「立即提交」上。
+            if attempts > 0:
+                activity = self._foreground_activity()
+                found = self._match_activity(activity, targets)
+                if found:
+                    print(f"准备重试底栏时已进入 {found}，不再点击")
+                    return found
+                if not activity:
+                    print("准备重试底栏时前台 Activity 为空，等待页面过渡（不点击）")
+                    time.sleep(min(0.05, max(deadline - time.perf_counter(), 0.0)))
+                    continue
+                if not self._is_detail_activity(activity):
+                    raise TimeoutError(
+                        f"准备重试底栏时页面已变为 {activity}，"
+                        "为避免误点票档页/确认页已停止"
+                    )
+                if not self._detail_page_confirmed():
+                    raise TimeoutError(
+                        "底栏重试前无法确认仍在演出详情页，已停止，"
+                        "避免误点票档页/确认页"
+                    )
             attempts += 1
             tap_at = time.perf_counter()
             self._adb_tap(*point)
@@ -1291,11 +1685,11 @@ class DamaiBot:
                         continue
                     break
                 empty_seen = False
-                if "ProjectDetailActivity" not in activity:
-                    print(f"前台是 {activity}，先返回详情页")
-                    self._adb("shell", "input", "keyevent", "4")
-                    time.sleep(0.4)
-                    break
+                if not self._is_detail_activity(activity):
+                    raise TimeoutError(
+                        f"点击底栏后页面变为 {activity}，不属于下单流程；"
+                        "为避免误操作已停止"
+                    )
                 # 还在详情页：走外层重试点击
                 break
         raise TimeoutError(
@@ -1309,7 +1703,7 @@ class DamaiBot:
         比 u2 截图稳定判定便宜一个量级（一次 dumpsys 约 40ms），
         而且“首帧已绘制”正好是能安全盲点坐标的时刻。
         """
-        output = self._adb("shell", "dumpsys", "activity", "activities").stdout
+        output = self._adb("shell", "dumpsys", "activity", "activities").stdout or ""
         match = re.search(r"topResumedActivity=.*?/([\w.$]+)", output)
         if not match or marker not in match.group(1):
             return False
@@ -1411,15 +1805,23 @@ class DamaiBot:
                 if "DmOrderActivity" in activity:
                     marker = "DmOrderActivity"
                 elif "NcovSkuActivity" in activity:
-                    # 只有还停在票档页才补点；确认页或页面切换中绝不能再点。
-                    retry_at = time.perf_counter()
-                    self._adb_tap(*point)
-                    print(f"票档页仍在，补点“确定” {point}")
-                    self._mark("补点确定")
-                    marker = self._wait_any_activity(
-                        ("DmOrderActivity",), time.perf_counter() + 1.0,
-                        since=retry_at,
-                    )
+                    # 只有还停在票档页、且「确定」按钮仍可见时才补点；
+                    # 确认页的「立即提交」和「确定」坐标非常接近，不能只看 Activity。
+                    if self._confirm_button_still_visible(point):
+                        retry_at = time.perf_counter()
+                        self._adb_tap(*point)
+                        print(f"票档页仍在，补点“确定” {point}")
+                        self._mark("补点确定")
+                        marker = self._wait_any_activity(
+                            ("DmOrderActivity",), time.perf_counter() + 1.0,
+                            since=retry_at,
+                        )
+                    else:
+                        print("票档页状态不确定，不补点“确定”；只等待确认页")
+                        marker = self._wait_any_activity(
+                            ("DmOrderActivity",), time.perf_counter() + 0.8,
+                            since=confirm_tap_at,
+                        )
                 else:
                     # 页面切换中（topResumedActivity 为空或未知）：只等，不点击
                     marker = self._wait_any_activity(
@@ -1466,15 +1868,29 @@ class DamaiBot:
             self._wait_button_race(
                 submit_race, "DmOrderActivity", "确认页", settle, "submit"
             )
+        if getattr(self.config, "verify_confirm", False):
+            self._verify_fast_confirmation()
+            self._mark("确认页校验完成")
+        if not self._order_page_ready():
+            return False
+        intent = self._begin_submit_intent()
+        if intent is None:
+            return False
         self._submit_attempted = True
         self._adb_tap(*submit)
+        self._mark_submit_attempted(intent)
         print(f"点击“立即提交” {submit}")
         self._mark("点击立即提交")
+        print(
+            f"提交意图：{intent['intent_id']}；"
+            "请在大麦 App「订单」确认后，按日志提示归档"
+        )
         # 只提交一次，不补点；提交后做一次轻量校验并明确反馈结果
         left = self._wait_activity_gone(
             "DmOrderActivity", time.perf_counter() + SUBMIT_VERIFY_TIMEOUT
         )
         self._submit_verified = left
+        self._mark("提交结果")
         if left:
             print("提交后已离开确认页，请在大麦 App 订单记录确认")
         else:
@@ -1482,8 +1898,8 @@ class DamaiBot:
                 "警告：提交后仍停在确认页，点击可能未生效；"
                 "不再补点，请检查「立即提交」坐标或按钮是否可点"
             )
-            # 只在失败后读一次页面，给出具体原因；不影响正常提交速度
-            page = self._confirm_snapshot()
+            # 只在失败后读一次页面并取证，给出具体原因；不影响正常提交速度
+            page = self._inspect_confirm_failure()
             if page:
                 print(
                     f"诊断：确认页已选观演人 {page['selected']}/"
@@ -1502,8 +1918,9 @@ class DamaiBot:
                     )
             else:
                 print(
-                    "诊断：无法读取确认页，可能按钮未启用、页面有弹窗"
-                    "或订单数据尚未加载"
+                    "诊断：确认页已不在原来的结构里（可能被浮层覆盖、"
+                    "已跳转到排队页，或页面尚未加载完）；"
+                    "已保存失败现场截图和控件树到 .runtime/"
                 )
         print(f"提交完成，全链路耗时：{time.perf_counter() - self._started_at:.3f} 秒")
         return True
@@ -1523,6 +1940,14 @@ class DamaiBot:
             if self._purchase_attempted:
                 print("本次会话已尝试购买，停止重复操作")
                 return False
+            if not str(getattr(self.config, "device_name", "") or "").strip():
+                print("未配置设备名：请先连接手机并在控制台选择设备，或填写 config.jsonc")
+                return False
+            if getattr(self.config, "if_commit_order", False) and not getattr(
+                self.config, "dry_run", False
+            ):
+                if self._active_submit_intent():
+                    return False
             run_now = bool(getattr(self.config, "run_now", False))
             if run_now:
                 print("立即演练：跳过倒计时和定时等待")
@@ -1536,6 +1961,7 @@ class DamaiBot:
             )
             self._print_expected_total()
             self._start_activity_watch()
+            self._check_device_profile()
             if run_now:
                 activity = self._foreground_activity()
                 # 新版大麦可能用 MainActivity + Fragment 承载详情页
@@ -1564,6 +1990,8 @@ class DamaiBot:
             if run_now:
                 print("立即演练：开始点击底栏")
             else:
+                if self.config.fast_mode:
+                    self._require_flip_templates()
                 self._align_clock_with_phone()
                 if self.config.fast_mode:
                     release = self._wait_for_sale_with_flip_watch()
@@ -1601,14 +2029,24 @@ class DamaiBot:
             if self._submit_attempted:
                 print("本次会话已尝试提交，禁止重复提交")
                 return False
+            if not self._order_page_ready():
+                return False
+            intent = self._begin_submit_intent()
+            if intent is None:
+                return False
 
             self._submit_attempted = True
             print("提交订单（仅一次）...")
             self._adb_tap(*page["submit"])
+            self._mark_submit_attempted(intent)
             self._mark("点击立即提交")
             print(
                 "提交指令已发出，请在大麦 App 确认订单；"
                 f"耗时：{time.perf_counter() - self._started_at:.3f} 秒"
+            )
+            print(
+                f"提交意图：{intent['intent_id']}；"
+                "请在大麦 App「订单」确认后，按日志提示归档"
             )
             return True
         except TimeoutError:
@@ -1624,7 +2062,14 @@ class DamaiBot:
             print(f"定时抢购未执行：{exc}")
             return False
         except Exception as exc:
+            import traceback
+
             print(f"预约快路中止：{exc}；不会自动重试或重复提交")
+            # 只保留最后几帧，避免刷屏，但足以定位 None/类型错误来自哪一行
+            frames = traceback.format_exc().rstrip().splitlines()
+            print("异常位置：")
+            for line in frames[-12:]:
+                print(line)
             return False
         finally:
             self._close_flip_stream()

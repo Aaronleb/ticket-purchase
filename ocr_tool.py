@@ -25,13 +25,24 @@ def _get_engine():
     return _engine
 
 
-def recognize(path) -> list[tuple[int, int, float, str]]:
-    """识别图片，返回 [(中心 x, 中心 y, 置信度, 文本)]；失败返回空列表。"""
+def warmup() -> bool:
+    """预加载 OCR 模型并跑一次小图推理。
+
+    首次识别要构建检测/识别会话，冷启动通常需要几百毫秒；放在开售前预热，
+    避免这段耗时落在“底栏翻转 → 点击”的关键路径上。返回是否预热成功。
+    """
     try:
+        import numpy as np
+
         with _lock:
-            result, _elapse = _get_engine()(str(path))
-    except Exception:  # noqa: BLE001 - OCR 失败不应中断抢票流程
-        return []
+            engine = _get_engine()
+            engine(np.zeros((48, 160, 3), dtype=np.uint8))
+        return True
+    except Exception:  # noqa: BLE001 - 预热失败只影响速度，不影响抢票流程
+        return False
+
+
+def _rows_from_result(result) -> list[tuple[int, int, float, str]]:
     rows: list[tuple[int, int, float, str]] = []
     for box, text, score in result or []:
         xs = [point[0] for point in box]
@@ -44,6 +55,26 @@ def recognize(path) -> list[tuple[int, int, float, str]]:
         if text:
             rows.append((cx, cy, float(score), text))
     return rows
+
+
+def recognize(path) -> list[tuple[int, int, float, str]]:
+    """识别图片文件，返回 [(中心 x, 中心 y, 置信度, 文本)]；失败返回空列表。"""
+    try:
+        with _lock:
+            result, _elapse = _get_engine()(str(path))
+    except Exception:  # noqa: BLE001 - OCR 失败不应中断抢票流程
+        return []
+    return _rows_from_result(result)
+
+
+def recognize_array(image) -> list[tuple[int, int, float, str]]:
+    """识别内存中的 BGR/GRAY ndarray；供视觉热路径确认按钮文字。"""
+    try:
+        with _lock:
+            result, _elapse = _get_engine()(image)
+    except Exception:  # noqa: BLE001 - OCR 失败不应中断抢票流程
+        return []
+    return _rows_from_result(result)
 
 
 def _iter_result_lines(rows) -> list[str]:

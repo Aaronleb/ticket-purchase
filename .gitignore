@@ -194,6 +194,12 @@ tools/AppIcon.icns
 .data/
 .runs/
 
+# 大麦安卓端本机配置与校准模板（含设备序列号、场次、观演人、坐标）
+damai_appium/config.json
+damai_appium/config.jsonc
+damai_appium/flip-templates/
+damai_appium/.damai-state/
+
 # DMG 安装包（构建产物）
 *.dmg
 docs/plans/2026-11-07-android-dmg-design.md

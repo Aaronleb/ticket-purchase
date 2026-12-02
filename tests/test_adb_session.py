@@ -7,7 +7,12 @@ import pytest
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="PTY 常驻会话仅在 POSIX 平台可用")
 
-from adb_session import AdbSessionError, AdbShellSession
+from adb_session import (
+    AdbSessionError,
+    AdbShellSession,
+    PtyTransport,
+    persistent_session_supported,
+)
 
 
 class FakeShell:
@@ -260,3 +265,12 @@ def test_repeated_runs_reuse_session(mocker):
         assert f"r{i}" in session.run((f"echo-test-{i}",))
     assert spawned["n"] == 1  # 只 spawn 一次
     shell.kill()
+
+
+def test_windows_has_no_persistent_pty_session(mocker):
+    """Windows 没有 pty/termios，必须直接退回单次 adb，而不是每次报错重试。"""
+    mocker.patch("adb_session.os.name", "nt")
+
+    assert persistent_session_supported() is False
+    with pytest.raises(AdbSessionError, match="PTY"):
+        PtyTransport("fake-device")
