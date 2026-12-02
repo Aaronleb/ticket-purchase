@@ -52,7 +52,7 @@ def test_watcher_since_ignores_old_events():
     watcher.feed_line(
         "I ActivityTaskManager: Displayed cn.damai/.trade.order.DmOrderActivity: +1s"
     )
-    since = time.monotonic()
+    since = time.perf_counter()
     time.sleep(0.002)
 
     assert watcher.wait_any_displayed(("DmOrderActivity",), 0.05, since=since) == ""
